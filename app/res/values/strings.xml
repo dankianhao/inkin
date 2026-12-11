@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">墨入</string>
+    <string name="sc_back_short">切回墨入</string>
+    <string name="sc_back_long">切回墨入（一键）</string>
+</resources>
+

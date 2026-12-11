@@ -1,0 +1,18 @@
+# 构建产物
+app/build/
+*.apk
+*.zip
+
+# 签名密钥（构建时自动生成）
+app/keystore/
+*.keystore
+*.jks
+
+# 调试过程（截图、脚本、测试图，含个人信息）
+debug-logs/
+测试-识别/
+
+# 编辑器
+.idea/
+.vscode/
+*.iml

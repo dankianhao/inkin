@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="back_to_pad"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/sc_back_short"
+        android:shortcutLongLabel="@string/sc_back_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.dsh.imetest"
+            android:targetClass="com.dsh.imetest.SettingsActivity">
+            <extra
+                android:name="do"
+                android:value="back_to_pad" />
+        </intent>
+    </shortcut>
+</shortcuts>

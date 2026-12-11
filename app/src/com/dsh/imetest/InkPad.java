@@ -1,0 +1,634 @@
+package com.dsh.imetest;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 手写画板。
+ *
+ * 笔迹用 perfect-freehand 算法生成轮廓（和 Excalidraw 同款）。
+ * 支持：颜色、三档粗细、网格、整笔橡皮、撤销、双指缩放平移、双击复位。
+ *
+ * 坐标系有两套：
+ *   视图坐标（触摸点）  ←→  画布坐标（笔迹存储、导出）
+ * 换算：canvas = (view - offset) / scale
+ */
+public class InkPad extends View {
+
+    public static final int[] COLORS = {0xFF111111, 0xFFD32F2F, 0xFF1565C0, 0xFF2E7D32};
+    public static final String[] COLOR_NAMES = {"黑", "红", "蓝", "绿"};
+
+    public static final double[] SIZES = {20, 34, 48};
+    public static final String[] SIZE_NAMES = {"细", "中", "粗"};
+
+    private static final double PEN_THINNING = 0.55;
+    private static final float MIN_SCALE = 0.35f;
+    private static final float MAX_SCALE = 6f;
+
+    private static class Stroke {
+        final List<float[]> pts = new ArrayList<>();  // 画布坐标 {x, y, pressure}
+        boolean hasPressure;
+        int color;
+        double size;
+        Path outline;
+
+        void invalidate() {
+            outline = null;
+        }
+
+        Path path() {
+            if (outline == null) {
+                Freehand.Opts o = new Freehand.Opts();
+                o.size = size;
+                o.thinning = PEN_THINNING;
+                o.simulatePressure = !hasPressure;
+                outline = Freehand.outline(pts, o);
+            }
+            return outline;
+        }
+    }
+
+    private final List<Stroke> strokes = new ArrayList<>();
+    private final List<List<Stroke>> undoStack = new ArrayList<>();
+    private Stroke current;
+    private boolean eraser = false;
+
+    private int colorIndex = 0;
+    private int sizeIndex = 1;
+    private boolean grid = false;
+
+    // 视图变换
+    private float scale = 1f;
+    private float offsetX = 0f;
+    private float offsetY = 0f;
+
+    // 手势状态
+    private boolean gesturing = false;
+    private boolean ignoreUntilUp = false;
+    private float gestureStartSpan = 1f;
+    private float gestureStartScale = 1f;
+    private float gestureStartMidX = 0f, gestureStartMidY = 0f;
+    private float gestureStartOffsetX = 0f, gestureStartOffsetY = 0f;
+
+    private int activePointerId = -1;
+    private boolean activeIsStylus;
+    private boolean activeIsEraserStroke;
+
+    private final Paint ink = new Paint();
+    private final Paint paper = new Paint();
+    private final Paint gridPaint = new Paint();
+    private final GestureDetector gestures;
+
+    private float minX, minY, maxX, maxY;
+
+    public InkPad(Context c) {
+        super(c);
+        init();
+        load();
+        gestures = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDoubleTap(MotionEvent e) {
+                resetView();
+                return true;
+            }
+        });
+    }
+
+    private void init() {
+        ink.setAntiAlias(true);
+        ink.setStyle(Paint.Style.FILL);
+        paper.setColor(Color.WHITE);
+        gridPaint.setColor(0xFFE9E9E9);
+        gridPaint.setStrokeWidth(1f);
+        setBackgroundColor(Color.WHITE);
+    }
+
+    // ---------------- 笔的设置 ----------------
+
+    public int colorIndex() {
+        return colorIndex;
+    }
+
+    public void selectColor(int i) {
+        colorIndex = Math.max(0, Math.min(i, COLORS.length - 1));
+    }
+
+    public String colorName() {
+        return COLOR_NAMES[colorIndex];
+    }
+
+    public int sizeIndex() {
+        return sizeIndex;
+    }
+
+    public void selectSize(int i) {
+        sizeIndex = Math.max(0, Math.min(i, SIZES.length - 1));
+    }
+
+    public String sizeName() {
+        return SIZE_NAMES[sizeIndex];
+    }
+
+    public boolean toggleGrid() {
+        grid = !grid;
+        invalidate();
+        return grid;
+    }
+
+    public void setEraser(boolean on) {
+        eraser = on;
+        invalidate();
+    }
+
+    public boolean isEraser() {
+        return eraser;
+    }
+
+    // ---------------- 视图变换 ----------------
+
+    public void resetView() {
+        scale = 1f;
+        offsetX = 0f;
+        offsetY = 0f;
+        invalidate();
+    }
+
+    /** 视图坐标 → 画布坐标 */
+    private float toCanvasX(float vx) {
+        return (vx - offsetX) / scale;
+    }
+
+    private float toCanvasY(float vy) {
+        return (vy - offsetY) / scale;
+    }
+
+    // ---------------- 绘制 ----------------
+
+    @Override
+    protected void onDraw(Canvas c) {
+        c.drawRect(0, 0, getWidth(), getHeight(), paper);
+
+        c.save();
+        c.translate(offsetX, offsetY);
+        c.scale(scale, scale);
+
+        if (grid) drawGrid(c);
+
+        for (Stroke s : strokes) {
+            if (s == current && s.pts.size() < 2) continue;
+            ink.setColor(s.color);
+            c.drawPath(s.path(), ink);
+        }
+        c.restore();
+    }
+
+    private void drawGrid(Canvas c) {
+        float step = 40 * getResources().getDisplayMetrics().density;
+        if (step < 8) return;
+        float l = toCanvasX(0), t = toCanvasY(0);
+        float r = toCanvasX(getWidth()), b = toCanvasY(getHeight());
+        float startX = (float) Math.floor(l / step) * step;
+        float startY = (float) Math.floor(t / step) * step;
+        for (float x = startX; x < r; x += step) c.drawLine(x, t, x, b, gridPaint);
+        for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
+    }
+
+    // ---------------- 触摸 ----------------
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        gestures.onTouchEvent(e);
+
+        switch (e.getActionMasked()) {
+
+            case MotionEvent.ACTION_DOWN: {
+                if (!insideView(e.getX(), e.getY())) return false;
+                requestUnbufferedDispatch(e);
+                ignoreUntilUp = false;
+                int idx = preferStylusIndex(e, 0);
+                startWith(e, idx);
+                return true;
+            }
+
+            case MotionEvent.ACTION_POINTER_DOWN: {
+                // 笔在写的时候，别的手指一律当手掌，忽略
+                if (activeIsStylus && activePointerId >= 0) return true;
+
+                if (e.getPointerCount() >= 2) {
+                    // 第二根手指落下 → 撤销正在写的这一笔，进入缩放/平移
+                    rollbackCurrent();
+                    beginGesture(e);
+                }
+                return true;
+            }
+
+            case MotionEvent.ACTION_MOVE: {
+                if (gesturing) {
+                    updateGesture(e);
+                    return true;
+                }
+                if (ignoreUntilUp) return true;
+
+                int idx = pointerIndexOf(e, activePointerId);
+                if (idx < 0) return true;
+
+                if (activeIsEraserStroke) {
+                    int hs = e.getHistorySize();
+                    for (int h = 0; h < hs; h++) {
+                        eraseAt(toCanvasX(e.getHistoricalX(idx, h)), toCanvasY(e.getHistoricalY(idx, h)));
+                    }
+                    eraseAt(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)));
+                    invalidate();
+                    return true;
+                }
+
+                if (current == null) return true;
+
+                int hs = e.getHistorySize();
+                for (int h = 0; h < hs; h++) {
+                    addPoint(toCanvasX(e.getHistoricalX(idx, h)), toCanvasY(e.getHistoricalY(idx, h)),
+                            pressureAt(e, idx, h));
+                }
+                addPoint(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)), pressureAt(e, idx, -1));
+                invalidate();
+                return true;
+            }
+
+            case MotionEvent.ACTION_POINTER_UP: {
+                if (gesturing && e.getPointerCount() - 1 < 2) {
+                    endGesture();
+                    ignoreUntilUp = true;   // 剩下一根手指不要接着画
+                }
+                return true;
+            }
+
+            case MotionEvent.ACTION_UP: {
+                if (gesturing) {
+                    endGesture();
+                    return true;
+                }
+                if (current != null) current.invalidate();
+                finishStroke();
+                ignoreUntilUp = false;
+                scheduleSave();
+                return true;
+            }
+
+            case MotionEvent.ACTION_CANCEL: {
+                rollbackCurrent();
+                finishStroke();
+                endGesture();
+                ignoreUntilUp = false;
+                return true;
+            }
+
+            default:
+                return false;
+        }
+    }
+
+    // ---------------- 手势 ----------------
+
+    private void beginGesture(MotionEvent e) {
+        gesturing = true;
+        gestureStartSpan = span(e);
+        gestureStartScale = scale;
+        gestureStartMidX = midX(e);
+        gestureStartMidY = midY(e);
+        gestureStartOffsetX = offsetX;
+        gestureStartOffsetY = offsetY;
+    }
+
+    private void updateGesture(MotionEvent e) {
+        if (e.getPointerCount() < 2) return;
+        float span = span(e);
+        if (gestureStartSpan <= 0 || span <= 0) return;
+
+        float newScale = gestureStartScale * (span / gestureStartSpan);
+        newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
+
+        // 以两指中点为锚：中点在画布上的位置保持不变
+        float cx = (gestureStartMidX - gestureStartOffsetX) / gestureStartScale;
+        float cy = (gestureStartMidY - gestureStartOffsetY) / gestureStartScale;
+
+        scale = newScale;
+        offsetX = midX(e) - cx * scale;
+        offsetY = midY(e) - cy * scale;
+        invalidate();
+    }
+
+    private void endGesture() {
+        gesturing = false;
+    }
+
+    private float span(MotionEvent e) {
+        if (e.getPointerCount() < 2) return 0;
+        float dx = e.getX(0) - e.getX(1);
+        float dy = e.getY(0) - e.getY(1);
+        return (float) Math.hypot(dx, dy);
+    }
+
+    private float midX(MotionEvent e) {
+        return (e.getX(0) + e.getX(1)) / 2f;
+    }
+
+    private float midY(MotionEvent e) {
+        return (e.getY(0) + e.getY(1)) / 2f;
+    }
+
+    // ---------------- 画线 ----------------
+
+    private void startWith(MotionEvent e, int idx) {
+        activePointerId = e.getPointerId(idx);
+        activeIsStylus = e.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS;
+
+        if (eraser) {
+            activeIsEraserStroke = true;
+            pushUndo();
+            eraseAt(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)));
+            invalidate();
+            return;
+        }
+        activeIsEraserStroke = false;
+        pushUndo();
+        current = new Stroke();
+        current.color = COLORS[colorIndex];
+        // 笔是"物理笔"：屏幕上的粗细恒定，放大画布时按缩放折算回画布单位。
+        // 于是放大后写的字，屏幕上看一样粗，在画布里却更细 —— 缩回去就比原来的小。
+        current.size = SIZES[sizeIndex] / Math.max(scale, 0.01f);
+        float p = pressureAt(e, idx, -1);
+        current.hasPressure = p > 0;
+        current.pts.add(new float[]{toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)), p});
+        strokes.add(current);
+        invalidate();
+    }
+
+    private void finishStroke() {
+        current = null;
+        activePointerId = -1;
+        activeIsEraserStroke = false;
+    }
+
+    private void rollbackCurrent() {
+        if (current != null) {
+            strokes.remove(current);
+            current = null;
+        }
+    }
+
+    private int preferStylusIndex(MotionEvent e, int fallback) {
+        int s = stylusIndex(e);
+        return s >= 0 ? s : fallback;
+    }
+
+    private int stylusIndex(MotionEvent e) {
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            if (e.getToolType(i) == MotionEvent.TOOL_TYPE_STYLUS) return i;
+        }
+        return -1;
+    }
+
+    private int pointerIndexOf(MotionEvent e, int id) {
+        if (id < 0) return -1;
+        for (int i = 0; i < e.getPointerCount(); i++) {
+            if (e.getPointerId(i) == id) return i;
+        }
+        return -1;
+    }
+
+    private float pressureAt(MotionEvent e, int idx, int historyIndex) {
+        if (e.getToolType(idx) != MotionEvent.TOOL_TYPE_STYLUS) return -1f;
+        float p = historyIndex >= 0
+                ? e.getHistoricalPressure(idx, historyIndex)
+                : e.getPressure(idx);
+        if (p <= 0.005f) return -1f;
+        p = Math.min(1f, p);
+        return (float) Math.pow(p, 0.6);
+    }
+
+    private void addPoint(float x, float y, float pressure) {
+        if (current == null) return;
+        float[] last = current.pts.get(current.pts.size() - 1);
+        if (Math.hypot(x - last[0], y - last[1]) < 0.8f) return;
+
+        if (pressure > 0) {
+            current.hasPressure = true;
+        } else if (current.hasPressure) {
+            pressure = last[2] > 0 ? last[2] : 0.5f;
+        }
+
+        if (current.hasPressure && current.pts.size() == 1 && pressure > 0) {
+            current.pts.get(0)[2] = pressure;
+        }
+
+        current.pts.add(new float[]{x, y, pressure});
+        current.invalidate();
+    }
+
+    // ---------------- 持久化 ----------------
+
+    private boolean saveScheduled = false;
+
+    private File storeFile() {
+        return new File(getContext().getFilesDir(), "pad.dat");
+    }
+
+    /** 变化后 400ms 存一次，避免每一笔都写盘。 */
+    private void scheduleSave() {
+        if (saveScheduled) return;
+        saveScheduled = true;
+        postDelayed(() -> {
+            saveScheduled = false;
+            saveNow();
+        }, 400);
+    }
+
+    private void saveNow() {
+        File f = storeFile();
+        File tmp = new File(f.getAbsolutePath() + ".tmp");
+        try (DataOutputStream out = new DataOutputStream(
+                new BufferedOutputStream(new FileOutputStream(tmp)))) {
+            out.writeInt(1);
+            out.writeInt(strokes.size());
+            for (Stroke s : strokes) {
+                out.writeInt(s.color);
+                out.writeFloat((float) s.size);
+                out.writeBoolean(s.hasPressure);
+                out.writeInt(s.pts.size());
+                for (float[] pt : s.pts) {
+                    out.writeFloat(pt[0]);
+                    out.writeFloat(pt[1]);
+                    out.writeFloat(pt[2]);
+                }
+            }
+            out.flush();
+            if (f.exists() && !f.delete()) {
+                android.util.Log.e("IMTEST", "save: cannot delete old file");
+            }
+            if (!tmp.renameTo(f)) {
+                android.util.Log.e("IMTEST", "save: rename failed");
+            }
+        } catch (Throwable t) {
+            android.util.Log.e("IMTEST", "save failed: " + t);
+        }
+    }
+
+    private void load() {
+        File f = storeFile();
+        if (!f.exists() || f.length() > 8 * 1024 * 1024) return;
+        try (DataInputStream in = new DataInputStream(
+                new BufferedInputStream(new FileInputStream(f)))) {
+            int ver = in.readInt();
+            if (ver != 1) return;
+            int n = in.readInt();
+            if (n < 0 || n > 5000) return;
+            for (int i = 0; i < n; i++) {
+                Stroke s = new Stroke();
+                s.color = in.readInt();
+                s.size = in.readFloat();
+                s.hasPressure = in.readBoolean();
+                int c = in.readInt();
+                if (c < 0 || c > 200000) return;
+                for (int j = 0; j < c; j++) {
+                    s.pts.add(new float[]{in.readFloat(), in.readFloat(), in.readFloat()});
+                }
+                strokes.add(s);
+            }
+            android.util.Log.e("IMTEST", "loaded " + strokes.size() + " strokes");
+        } catch (Throwable t) {
+            android.util.Log.e("IMTEST", "load failed: " + t);
+            strokes.clear();
+        }
+    }
+
+    private void pushUndo() {
+        List<Stroke> snap = new ArrayList<>(strokes);
+        undoStack.add(snap);
+        if (undoStack.size() > 30) undoStack.remove(0);
+    }
+
+    private void eraseAt(float x, float y) {
+        float r = 14f / scale;
+        for (int i = strokes.size() - 1; i >= 0; i--) {
+            if (hit(strokes.get(i), x, y, r)) {
+                strokes.remove(i);
+                return;
+            }
+        }
+    }
+
+    private boolean hit(Stroke s, float x, float y, float r) {
+        for (float[] p : s.pts) {
+            if (Math.hypot(p[0] - x, p[1] - y) <= r) return true;
+        }
+        return false;
+    }
+
+    private boolean insideView(float x, float y) {
+        return x >= 0 && y >= 0 && x <= getWidth() && y <= getHeight();
+    }
+
+    public boolean isEmpty() {
+        return strokes.isEmpty();
+    }
+
+    public void undo() {
+        scheduleSave();
+        if (!undoStack.isEmpty()) {
+            List<Stroke> prev = undoStack.remove(undoStack.size() - 1);
+            strokes.clear();
+            strokes.addAll(prev);
+            current = null;
+            invalidate();
+        }
+    }
+
+    public void clear() {
+        scheduleSave();
+        if (strokes.isEmpty()) return;
+        pushUndo();
+        strokes.clear();
+        current = null;
+        invalidate();
+    }
+
+    private void recomputeBounds() {
+        minX = minY = Float.MAX_VALUE;
+        maxX = maxY = -Float.MAX_VALUE;
+        boolean first = true;
+        for (Stroke s : strokes) {
+            for (float[] p : s.pts) {
+                if (first) {
+                    minX = maxX = p[0];
+                    minY = maxY = p[1];
+                    first = false;
+                    continue;
+                }
+                if (p[0] < minX) minX = p[0];
+                if (p[0] > maxX) maxX = p[0];
+                if (p[1] < minY) minY = p[1];
+                if (p[1] > maxY) maxY = p[1];
+            }
+        }
+    }
+
+    /**
+     * 导出：按所有笔迹的包围盒裁，不按当前视野。
+     * 这样缩放到别处去写，也不会把写好的东西漏掉。
+     */
+    public Bitmap render() {
+        if (strokes.isEmpty()) return null;
+        recomputeBounds();
+        if (maxX <= minX || maxY <= minY) return null;
+
+        float d = getResources().getDisplayMetrics().density;
+        float pad = 14 * d;   // 画布单位，与缩放无关
+        int l = (int) Math.floor(minX - pad);
+        int t = (int) Math.floor(minY - pad);
+        int r = (int) Math.ceil(maxX + pad);
+        int b = (int) Math.ceil(maxY + pad);
+        if (r - l < 24 || b - t < 24) return null;
+
+        Bitmap bmp = Bitmap.createBitmap(r - l, b - t, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        c.drawColor(Color.WHITE);
+        c.translate(-l, -t);
+        if (grid) drawGridOnExport(c, l, t, r, b);
+        for (Stroke s : strokes) {
+            ink.setColor(s.color);
+            c.drawPath(s.path(), ink);
+        }
+        return bmp;
+    }
+
+    /** 导出时的网格：按导出画布的范围铺，不跟随视图变换。 */
+    private void drawGridOnExport(Canvas c, int l, int t, int r, int b) {
+        float step = 40 * getResources().getDisplayMetrics().density;
+        if (step < 8) return;
+        float startX = (float) Math.floor(l / step) * step;
+        float startY = (float) Math.floor(t / step) * step;
+        for (float x = startX; x < r; x += step) c.drawLine(x, t, x, b, gridPaint);
+        for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
+    }
+}
+
+
+
