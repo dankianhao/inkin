@@ -25,6 +25,10 @@
 
 所以它不是"顺手做成了输入法"，而是"只能做成输入法"。
 
+![画板](docs/images/pad.png)
+
+![设置](docs/images/settings.png)
+
 ## 功能
 
 **手写**
@@ -96,5 +100,6 @@ MIT。随便用、改、商用，不用问我。
 ## License
 
 [MIT](LICENSE)
+
 
 

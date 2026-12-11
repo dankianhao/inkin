@@ -51,7 +51,7 @@ public class SettingsActivity extends Activity {
         root.addView(title);
 
         TextView kbDesc = new TextView(this);
-        kbDesc.setText("手写板是输入法，接管了系统键盘。打字时点手写板上的「⌨」一键切走；"
+        kbDesc.setText("墨入是输入法，接管了系统键盘。打字时点工具栏的「键盘」一键切走；"
                 + "要切回来，用下面的按钮。\n选一个你平时打字的键盘：");
         kbDesc.setTextSize(13);
         kbDesc.setPadding(0, (int) (8 * d), 0, (int) (10 * d));
@@ -60,7 +60,7 @@ public class SettingsActivity extends Activity {
         addImeList(root, d);
 
         Button back = new Button(this);
-        back.setText("切回手写板");
+        back.setText("切回墨入");
         back.setOnClickListener(v -> switchBack());
         root.addView(back, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -136,7 +136,7 @@ public class SettingsActivity extends Activity {
         Intent it = getIntent();
         if (it != null && "back_to_pad".equals(it.getStringExtra("do"))) {
             boolean ok = ImeSwitch.set(this, OUR_ID);
-            Toast.makeText(this, ok ? "已切回手写板" : "没有切换权限（需要用 adb 授权）",
+            Toast.makeText(this, ok ? "已切回墨入" : "没有切换权限（需要用 adb 授权）",
                     Toast.LENGTH_SHORT).show();
             finish();
         }
@@ -204,7 +204,7 @@ public class SettingsActivity extends Activity {
                 } catch (Throwable ignored) {
                 }
             } else {
-                Toast.makeText(this, "已切回手写板", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "已切回墨入", Toast.LENGTH_SHORT).show();
             }
         }, 400);
     }
@@ -243,6 +243,7 @@ public class SettingsActivity extends Activity {
         enableBox.setChecked(Archiver.enabled(this));
     }
 }
+
 
 
 

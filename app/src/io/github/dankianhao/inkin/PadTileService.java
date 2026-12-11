@@ -32,7 +32,7 @@ public class PadTileService extends TileService {
         if (ours) {
             String typing = Prefs.typingIme(this);
             if (typing == null) {
-                Toast.makeText(this, "先在「手写板」设置里选一个打字键盘", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "先在「墨入」设置里选一个打字键盘", Toast.LENGTH_SHORT).show();
                 showPicker();
                 return;
             }
@@ -70,11 +70,12 @@ public class PadTileService extends TileService {
         if (tile == null) return;
         boolean ours = ImeSwitch.isOurs(this);
         tile.setState(ours ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        tile.setLabel(ours ? "手写板" : "键盘");
+        tile.setLabel(ours ? "墨入" : "键盘");
         tile.setIcon(Icon.createWithResource(this, R.mipmap.ic_pad));
         tile.updateTile();
     }
 }
+
 
 
 
