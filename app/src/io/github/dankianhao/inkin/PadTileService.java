@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.app.PendingIntent;
 import android.content.Intent;
@@ -75,5 +75,6 @@ public class PadTileService extends TileService {
         tile.updateTile();
     }
 }
+
 
 

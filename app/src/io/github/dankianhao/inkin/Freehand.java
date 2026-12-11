@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.graphics.Path;
 
@@ -170,6 +170,7 @@ public final class Freehand {
         return out;
     }
 }
+
 
 
 

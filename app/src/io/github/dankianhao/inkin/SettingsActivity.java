@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.app.Activity;
 import android.content.Intent;
@@ -28,7 +28,7 @@ import java.util.List;
 public class SettingsActivity extends Activity {
 
     private static final int REQ_TREE = 1001;
-    private static final String OUR_ID = "com.dsh.imetest/.TestImeService";
+    private static final String OUR_ID = "io.github.dankianhao.inkin/.InkImeService";
 
     private TextView pathText;
     private CheckBox enableBox;
@@ -243,6 +243,7 @@ public class SettingsActivity extends Activity {
         enableBox.setChecked(Archiver.enabled(this));
     }
 }
+
 
 
 

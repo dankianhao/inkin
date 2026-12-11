@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -22,3 +22,4 @@ public class Prefs {
         p(c).edit().putString(KEY_TYPING_IME, id).apply();
     }
 }
+

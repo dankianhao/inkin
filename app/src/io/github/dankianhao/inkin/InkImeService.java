@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.Context;
 import android.content.Intent;
@@ -31,7 +31,7 @@ import android.widget.Toast;
  *
  * 关键在于「窗口不动、动内容」——这是从讯飞的窗口结构量出来的。
  */
-public class TestImeService extends InputMethodService {
+public class InkImeService extends InputMethodService {
 
     private static final int PANEL_W_MAX_DP = 520;
     private static final int PANEL_H_MAX_DP = 420;
@@ -548,6 +548,7 @@ public class TestImeService extends InputMethodService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
+
 
 
 

@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -21,7 +21,7 @@ import java.io.FileNotFoundException;
  */
 public class ImageProvider extends ContentProvider {
 
-    public static final String AUTHORITY = "com.dsh.imetest.img";
+    public static final String AUTHORITY = "io.github.dankianhao.inkin.img";
 
     public static Uri uriFor(String name) {
         return Uri.parse("content://" + AUTHORITY + "/" + name);
@@ -94,3 +94,4 @@ public class ImageProvider extends ContentProvider {
         return 0;
     }
 }
+

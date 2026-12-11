@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.ClipData;
 import android.content.ClipDescription;
@@ -76,3 +76,4 @@ public class Sender {
         return pkg != null && pkg.startsWith("com.larus");
     }
 }
+

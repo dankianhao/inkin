@@ -54,7 +54,7 @@
 **可选**：授予切换输入法的权限，让「键盘」按钮和磁贴能一步切换，不用弹系统选择器。
 
 ```bash
-adb shell pm grant com.dsh.imetest android.permission.WRITE_SECURE_SETTINGS
+adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SETTINGS
 ```
 
 **每次重装 APK 都要重新执行这条命令。**
@@ -73,7 +73,6 @@ pwsh -File app/build.ps1 -Sdk "C:\path\to\sdk" -Jdk "C:\path\to\jdk"
 
 ## 已知限制
 
-- **包名还是早期的测试名** `com.dsh.imetest`，正式发布前会改（包名发布后不可更改）
 - 悬浮形态下点面板外的区域时，目标 App 会清掉焦点，导致面板收起——这是为了让 App 能正常滚动而做的取舍
 - 面板位置和大小不持久化
 - 没有重做（redo）
@@ -96,3 +95,4 @@ MIT。随便用、改、商用，不用问我。
 ## License
 
 [MIT](LICENSE)
+

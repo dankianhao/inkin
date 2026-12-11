@@ -7,11 +7,12 @@
         android:shortcutLongLabel="@string/sc_back_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.dsh.imetest"
-            android:targetClass="com.dsh.imetest.SettingsActivity">
+            android:targetPackage="io.github.dankianhao.inkin"
+            android:targetClass="io.github.dankianhao.inkin.SettingsActivity">
             <extra
                 android:name="do"
                 android:value="back_to_pad" />
         </intent>
     </shortcut>
 </shortcuts>
+

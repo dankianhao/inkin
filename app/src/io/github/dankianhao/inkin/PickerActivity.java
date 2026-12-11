@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.app.Activity;
 import android.os.Bundle;
@@ -43,3 +43,4 @@ public class PickerActivity extends Activity {
         }
     }
 }
+

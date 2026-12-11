@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -629,6 +629,7 @@ public class InkPad extends View {
         for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
     }
 }
+
 
 
 

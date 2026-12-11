@@ -1,4 +1,4 @@
-package com.dsh.imetest;
+package io.github.dankianhao.inkin;
 
 import android.content.Context;
 import android.provider.Settings;
@@ -9,14 +9,14 @@ import android.provider.Settings;
  * 安卓的输入法选择是全局的，正常应用无权修改默认输入法（需要 WRITE_SECURE_SETTINGS）。
  * 这个权限对普通应用不可用，但可以用 adb 一次性授予：
  *
- *   adb shell pm grant com.dsh.imetest android.permission.WRITE_SECURE_SETTINGS
+ *   adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SETTINGS
  *
  * 授予之后就能直接写系统设置，双向都是一步切换。
  * 没授予时 set() 会失败，调用方退回「弹系统选择器」。
  */
 public class ImeSwitch {
 
-    public static final String OUR_ID = "com.dsh.imetest/.TestImeService";
+    public static final String OUR_ID = "io.github.dankianhao.inkin/.InkImeService";
 
     /** 直接切到指定输入法。返回 false 表示没权限。 */
     public static boolean set(Context c, String id) {
@@ -43,3 +43,4 @@ public class ImeSwitch {
         return OUR_ID.equals(current(c));
     }
 }
+
