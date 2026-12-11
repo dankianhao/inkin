@@ -3,7 +3,8 @@ app/build/
 *.apk
 *.zip
 
-# 签名密钥（构建时自动生成）
+# 签名密钥（构建时自动生成；.signing 是发布密钥，务必自行备份）
+app/.signing/
 app/keystore/
 *.keystore
 *.jks
@@ -16,3 +17,4 @@ debug-logs/
 .idea/
 .vscode/
 *.iml
+

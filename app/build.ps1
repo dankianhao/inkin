@@ -80,27 +80,45 @@ Step 'zipalign'
 if ($LASTEXITCODE -ne 0) { throw 'zipalign failed' }
 
 # 7) sign
-# The keystore must live OUTSIDE build\, otherwise every clean rebuild
-# produces a new key and the new APK cannot be installed over the old one.
+# 优先用发布密钥（app\.signing\signing.properties，不进 git）；
+# 没有就回退到 debug 密钥，保证克隆下来就能出包。
 Step 'apksigner'
-$ksDir = Join-Path $Proj 'keystore'
-New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
-$ks = Join-Path $ksDir 'debug.keystore'
-if (-not (Test-Path $ks)) {
-    & $keytool -genkeypair -keystore $ks -storepass android -keypass android `
-        -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 `
-        -dname "CN=Android Debug,O=Android,C=US" 2>&1 | Out-Host
+$signProps = Join-Path $Proj '.signing\signing.properties'
+$outName = 'inkin-debug.apk'
+if (Test-Path $signProps) {
+    $cfg = @{}
+    Get-Content $signProps | Where-Object { $_ -match '=' -and $_ -notmatch '^\s*#' } | ForEach-Object {
+        $k, $v = $_ -split '=', 2
+        $cfg[$k.Trim()] = $v.Trim()
+    }
+    $ks = Join-Path (Join-Path $Proj '.signing') $cfg['storeFile']
+    if (-not (Test-Path $ks)) { throw "release keystore not found: $ks" }
+    & $apksigner sign --ks $ks --ks-pass "pass:$($cfg['storePassword'])" `
+        --ks-key-alias $cfg['keyAlias'] --key-pass "pass:$($cfg['keyPassword'])" `
+        --out "$Build\inkin.apk" "$Build\aligned.apk" | Out-Host
+    $outName = 'inkin.apk'
+} else {
+    Write-Host '  no .signing\signing.properties -> using DEBUG key' -ForegroundColor Yellow
+    $ksDir = Join-Path $Proj 'keystore'
+    New-Item -ItemType Directory -Force -Path $ksDir | Out-Null
+    $ks = Join-Path $ksDir 'debug.keystore'
+    if (-not (Test-Path $ks)) {
+        & $keytool -genkeypair -keystore $ks -storepass android -keypass android `
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 `
+            -dname "CN=Android Debug,O=Android,C=US" 2>&1 | Out-Host
+    }
+    & $apksigner sign --ks $ks --ks-pass pass:android --key-pass pass:android `
+        --out "$Build\inkin-debug.apk" "$Build\aligned.apk" | Out-Host
 }
-& $apksigner sign --ks $ks --ks-pass pass:android --key-pass pass:android `
-    --out "$Build\inkin.apk" "$Build\aligned.apk" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'apksigner failed' }
 
 Step 'verify'
-& $apksigner verify --print-certs "$Build\inkin.apk" | Out-Host
+& $apksigner verify --print-certs (Join-Path $Build $outName) | Out-Host
 
 Write-Host ''
-$kb = [math]::Round((Get-Item "$Build\inkin.apk").Length / 1KB, 1)
-Write-Host "DONE: $Build\inkin.apk  ($kb KB)" -ForegroundColor Green
+$kb = [math]::Round((Get-Item (Join-Path $Build $outName)).Length / 1KB, 1)
+Write-Host "DONE: $(Join-Path $Build $outName)  ($kb KB)" -ForegroundColor Green
+
 
 
 
