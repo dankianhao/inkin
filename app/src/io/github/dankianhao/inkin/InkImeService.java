@@ -57,6 +57,8 @@ public class InkImeService extends InputMethodService {
     private static final int PICKER_SIZE = 2;
 
     private boolean floating = false;
+    /** 面板周围留给拖动的触摸缓冲（dp）。 */
+    private static final int DRAG_MARGIN_DP = 56;
     private boolean userMoved = false;
     private boolean hintedOutside = false;
 
@@ -408,7 +410,13 @@ public class InkImeService extends InputMethodService {
         if (panel != null && panel.getWidth() > 0 && panel.getHeight() > 0) {
             int[] loc = new int[2];
             panel.getLocationOnScreen(loc);
-            touchRect.set(loc[0], loc[1], loc[0] + panel.getWidth(), loc[1] + panel.getHeight());
+            // 面板周围留一圈缓冲：拖动时手指会短暂越过面板边缘，
+            // 而系统是在按下那一刻定死触摸区域的、中途改不掉。
+            // 没有这圈缓冲，一次拖动就会把键盘甩掉。
+            int pad = (int) (DRAG_MARGIN_DP * dm.density);
+            touchRect.set(loc[0] - pad, loc[1] - pad,
+                    loc[0] + panel.getWidth() + pad, loc[1] + panel.getHeight() + pad);
+            touchRect.intersect(0, 0, dm.widthPixels, dm.heightPixels);
             outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
             outInsets.touchableRegion.set(touchRect);
         }
@@ -434,6 +442,7 @@ public class InkImeService extends InputMethodService {
                 applyLayout();
                 return true;
             case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
                 saveGeometry();
                 return true;
             default:
@@ -456,6 +465,7 @@ public class InkImeService extends InputMethodService {
                 applyLayout();
                 return true;
             case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
                 saveGeometry();
                 return true;
             default:
@@ -566,6 +576,9 @@ public class InkImeService extends InputMethodService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
+
+
+
 
 
 
