@@ -87,7 +87,14 @@ public class InkPad extends View {
 
     private boolean saveScheduled = false;
 
-    private final CanvasStrokeRenderer renderer = CanvasStrokeRenderer.create(true);
+    private CanvasStrokeRenderer renderer;   // 在构造函数里创建，便于计时
+
+    /**
+     * 一个画布单位（= 1 像素）等于多少厘米。
+     * ink 的坐标单位是厘米，笔的粗细也是厘米；我们不换算坐标，
+     * 而是把这个比例告诉 ink，它自己换算，笔宽就对了。
+     */
+    private float strokeUnitCm = 0.01f;
     private final Matrix drawMatrix = new Matrix();
     private final Matrix identity = new Matrix();
     private final Paint paper = new Paint();
@@ -99,6 +106,11 @@ public class InkPad extends View {
 
     public InkPad(Context c) {
         super(c);
+        long t0 = android.os.SystemClock.uptimeMillis();
+        float xdpi = getResources().getDisplayMetrics().xdpi;
+        if (xdpi <= 1f) xdpi = 160f;
+        strokeUnitCm = 2.54f / xdpi;   // 1px 的物理长度
+        renderer = CanvasStrokeRenderer.create(true);
         paper.setColor(Color.WHITE);
         gridPaint.setColor(0xFFE9E9E9);
         gridPaint.setStrokeWidth(1f);
@@ -114,6 +126,8 @@ public class InkPad extends View {
             }
         });
 
+        android.util.Log.e("IMTEST", "InkPad init (renderer+load) in "
+                + (android.os.SystemClock.uptimeMillis() - t0) + "ms");
         scaleDetector = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(ScaleGestureDetector d) {
@@ -395,7 +409,10 @@ public class InkPad extends View {
         float y = historyIndex >= 0 ? e.getHistoricalY(index, historyIndex) : e.getY(index);
         float p = historyIndex >= 0 ? e.getHistoricalPressure(index, historyIndex) : e.getPressure(index);
         long t = android.os.SystemClock.uptimeMillis() - strokeStartMs;
-        pendingInputs.add(toolTypeOf(e, index), toCanvasX(x), toCanvasY(y), t, Math.min(1f, p));
+        // 参数顺序：toolType, x, y, elapsed, strokeUnitLengthCm, pressure, tilt, orientation
+        // 第 5 个是 stroke_unit_length，不是压感——传错会被 ink 当成单位不一致直接抛异常
+        pendingInputs.add(toolTypeOf(e, index), toCanvasX(x), toCanvasY(y), t,
+                strokeUnitCm, Math.min(1f, p), 0f, 0f);
     }
 
     private void flushInputs() {
@@ -596,7 +613,7 @@ public class InkPad extends View {
                     float x = in.readFloat();
                     float y = in.readFloat();
                     float p = in.readFloat();
-                    batch.add(InputToolType.STYLUS, x, y, j * 4L, p);
+                    batch.add(InputToolType.STYLUS, x, y, j * 4L, strokeUnitCm, p, 0f, 0f);
                 }
                 Brush brush = brushWith(argb, size);
                 strokes.add(new Stroke(brush, batch.toImmutable()));
@@ -607,5 +624,9 @@ public class InkPad extends View {
         }
     }
 }
+
+
+
+
 
 

@@ -71,6 +71,7 @@ public class InkImeService extends InputMethodService {
 
     @Override
     public View onCreateInputView() {
+        long t0 = android.os.SystemClock.uptimeMillis();
         android.util.Log.e("IMTEST", "onCreateInputView start");
         float d = getResources().getDisplayMetrics().density;
 
@@ -174,6 +175,8 @@ public class InkImeService extends InputMethodService {
 
         android.util.Log.e("IMTEST", "onCreateInputView built, root=" + root
                 + " restored floating=" + floating + " px=" + px + " py=" + py);
+        android.util.Log.e("IMTEST", "inputView built in "
+                + (android.os.SystemClock.uptimeMillis() - t0) + "ms");
         ui.post(this::applyLayout);
         return root;
     }
@@ -576,6 +579,7 @@ public class InkImeService extends InputMethodService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
+
 
 
 
