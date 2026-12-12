@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="io.github.dankianhao.inkin">
+    >
 
-    <uses-sdk
-        android:minSdkVersion="26"
-        android:targetSdkVersion="34" />
+    
 
     <!-- 切换输入法用：普通应用无权改默认输入法，需用 adb 一次性授予：
          adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SETTINGS -->
@@ -70,6 +68,7 @@
 
     </application>
 </manifest>
+
 
 
 

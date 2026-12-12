@@ -1,4 +1,7 @@
-# 构建产物
+# 构建产物（Gradle）
+.gradle/
+build/
+local.properties
 app/build/
 *.apk
 *.zip
@@ -17,4 +20,5 @@ debug-logs/
 .idea/
 .vscode/
 *.iml
+
 

@@ -32,7 +32,7 @@
 ## 功能
 
 **手写**
-- 笔迹平滑（[perfect-freehand](https://github.com/steveruizok/perfect-freehand)，和 Excalidraw 同款算法）
+- 笔迹由 [`androidx.ink`](https://developer.android.com/develop/ui/views/touch-and-input/stylus-input/about-ink-api)（谷歌官方墨迹库）构建与渲染，支持压感
 - 真实压感、跟手（读历史采样点 + `requestUnbufferedDispatch`）
 - 手掌误触：收到 `ACTION_CANCEL` 整笔回滚，笔在写时忽略手指
 - 双指缩放 / 平移，双击复位；笔是"物理笔"，放大写更细
@@ -66,15 +66,21 @@ adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SE
 
 ## 构建
 
-不需要 Gradle，直接用 aapt2 + javac + d8 + apksigner。
-
-需要：**JDK 17** + **Android SDK**（platform-34、build-tools 34.0.0）
+标准 Gradle 工程（AGP 8.6.1 / Gradle 8.7 / compileSdk 35）。
 
 ```bash
-pwsh -File app/build.ps1 -Sdk "C:\path\to\sdk" -Jdk "C:\path\to\jdk"
+gradle assembleRelease   # 用 app/.signing 里的发布密钥
+gradle assembleDebug     # 没有密钥时用它
 ```
 
-产物在 `app/build/inkin.apk`。
+（仓库暂时没带 wrapper：生成 wrapper 要连 `services.gradle.org` 校验发行版，国内网络常常失败。
+本机直接装一份 Gradle 8.7 即可；能连上的话 `gradle wrapper` 可以补上。）
+
+产物在 `app/build/outputs/apk/`。
+
+**为什么用 Gradle**：笔迹渲染接的是谷歌官方的 [`androidx.ink`](https://developer.android.com/develop/ui/views/touch-and-input/stylus-input/about-ink-api)，
+它带 native 库，手搓的 aapt2/javac 构建拿不到 AAR 依赖。这也是包体积从 85 KB 涨到 5.5 MB 的原因
+（`libink.so` + `libgraphics-core.so`，已裁到 arm64-v8a / armeabi-v7a）。
 
 ## 已知限制
 
@@ -100,6 +106,8 @@ MIT。随便用、改、商用，不用问我。
 ## License
 
 [MIT](LICENSE)
+
+
 
 
 

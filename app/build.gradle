@@ -1,0 +1,81 @@
+plugins {
+    id 'com.android.application'
+}
+
+// 发布签名从 app/.signing/signing.properties 读（该目录不进 git）
+def signingPropsFile = file('.signing/signing.properties')
+def hasRelease = signingPropsFile.exists()
+def signingProps = new Properties()
+if (hasRelease) {
+    signingPropsFile.withInputStream { signingProps.load(it) }
+}
+
+android {
+    namespace 'io.github.dankianhao.inkin'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.dankianhao.inkin'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '0.2'
+
+        // ink 带 native 库，只打真机架构（x86 是模拟器用的）
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+    }
+
+    // 沿用现有目录结构，不搬文件
+    sourceSets {
+        main {
+            manifest.srcFile 'AndroidManifest.xml'
+            java.srcDirs = ['src']
+            res.srcDirs = ['res']
+        }
+    }
+
+    signingConfigs {
+        if (hasRelease) {
+            release {
+                storeFile file(".signing/" + signingProps['storeFile'])
+                storePassword signingProps['storePassword']
+                keyAlias signingProps['keyAlias']
+                keyPassword signingProps['keyPassword']
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasRelease) signingConfig signingConfigs.release
+        }
+        debug {
+            if (hasRelease) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    packaging {
+        resources.excludes += ['META-INF/AL2.0', 'META-INF/LGPL2.1']
+    }
+}
+
+dependencies {
+    implementation 'androidx.ink:ink-authoring:1.0.0'
+    implementation 'androidx.ink:ink-brush:1.0.0'
+    implementation 'androidx.ink:ink-strokes:1.0.0'
+    implementation 'androidx.ink:ink-geometry:1.0.0'
+    implementation 'androidx.ink:ink-rendering:1.0.0'
+    implementation 'androidx.ink:ink-storage:1.0.0'
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:1.9.22'
+}
+
+
+
