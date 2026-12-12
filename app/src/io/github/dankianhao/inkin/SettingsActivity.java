@@ -196,7 +196,7 @@ public class SettingsActivity extends Activity {
                     Settings.Secure.DEFAULT_INPUT_METHOD);
             if (!OUR_ID.equals(cur)) {
                 if (!tried) {
-                    Toast.makeText(this, "直接切换被拒绝，请在选择器里选「IME测试」",
+                    Toast.makeText(this, "直接切换被拒绝，请在选择器里选「墨入」",
                             Toast.LENGTH_LONG).show();
                 }
                 try {

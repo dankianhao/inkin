@@ -9,13 +9,13 @@ import android.graphics.Path;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
+import android.util.AtomicFile;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 
 import java.util.ArrayList;
@@ -25,7 +25,7 @@ import java.util.List;
  * 手写画板。
  *
  * 笔迹用 perfect-freehand 算法生成轮廓（和 Excalidraw 同款）。
- * 支持：颜色、三档粗细、网格、整笔橡皮、撤销、双指缩放平移、双击复位。
+ * 支持：颜色、六档粗细、网格、整笔橡皮、撤销 / 重做、双指缩放平移、双击复位。
  *
  * 坐标系有两套：
  *   视图坐标（触摸点）  ←→  画布坐标（笔迹存储、导出）
@@ -44,6 +44,8 @@ public class InkPad extends View {
     private static final double PEN_THINNING = 0.55;
     private static final float MIN_SCALE = 0.35f;
     private static final float MAX_SCALE = 6f;
+    private static final int MAX_EXPORT_SIDE = 4096;
+    private static final long MAX_EXPORT_PIXELS = 16_000_000L;
 
     private static class Stroke {
         final List<float[]> pts = new ArrayList<>();  // 画布坐标 {x, y, pressure}
@@ -276,16 +278,22 @@ public class InkPad extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        gestures.onTouchEvent(e);
-
         int am = e.getActionMasked();
 
-        // 官方推荐的防手掌误触：系统判定为手掌时会打 FLAG_CANCELED，
-        // 直接整组丢弃，不用自己猜哪个指针是手掌。
-        if ((e.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
-            android.util.Log.e("IMTEST", "palm flagged by system, drop " + actionName(am));
+        // 系统判定手掌或取消本次交互时，先清理未完成的状态。
+        // 不能只 return：否则正在写的笔画、手势基线和 ignoreUntilUp 会残留到下一次输入。
+        if (am == MotionEvent.ACTION_CANCEL
+                || (e.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+            android.util.Log.e("IMTEST", "cancel interaction: " + actionName(am)
+                    + " flags=" + e.getFlags());
+            rollbackCurrent();
+            finishStroke();
+            endGesture();
+            ignoreUntilUp = false;
             return true;
         }
+
+        gestures.onTouchEvent(e);
 
         // 有笔参与就记一笔时间；之后一段时间内手指完全不做数。
         if (stylusIndex(e) >= 0) {
@@ -382,15 +390,7 @@ public class InkPad extends View {
                 if (current != null) current.invalidate();
                 finishStroke();
                 ignoreUntilUp = false;
-                scheduleSave();
-                return true;
-            }
-
-            case MotionEvent.ACTION_CANCEL: {
-                rollbackCurrent();
-                finishStroke();
-                endGesture();
-                ignoreUntilUp = false;
+                saveNow();  // 笔画完成即落盘，避免抬手后立刻杀进程时丢最后一笔
                 return true;
             }
 
@@ -616,27 +616,16 @@ public class InkPad extends View {
 
     // ---------------- 持久化 ----------------
 
-    private boolean saveScheduled = false;
-
     private File storeFile() {
         return new File(getContext().getFilesDir(), "pad.dat");
     }
 
-    /** 变化后 400ms 存一次，避免每一笔都写盘。 */
-    private void scheduleSave() {
-        if (saveScheduled) return;
-        saveScheduled = true;
-        postDelayed(() -> {
-            saveScheduled = false;
-            saveNow();
-        }, 400);
-    }
-
     private void saveNow() {
-        File f = storeFile();
-        File tmp = new File(f.getAbsolutePath() + ".tmp");
-        try (DataOutputStream out = new DataOutputStream(
-                new BufferedOutputStream(new FileOutputStream(tmp)))) {
+        AtomicFile file = new AtomicFile(storeFile());
+        FileOutputStream raw = null;
+        try {
+            raw = file.startWrite();
+            DataOutputStream out = new DataOutputStream(new BufferedOutputStream(raw));
             out.writeInt(1);
             out.writeInt(strokes.size());
             for (Stroke s : strokes) {
@@ -651,22 +640,20 @@ public class InkPad extends View {
                 }
             }
             out.flush();
-            if (f.exists() && !f.delete()) {
-                android.util.Log.e("IMTEST", "save: cannot delete old file");
-            }
-            if (!tmp.renameTo(f)) {
-                android.util.Log.e("IMTEST", "save: rename failed");
-            }
+            file.finishWrite(raw);
+            raw = null;
         } catch (Throwable t) {
+            if (raw != null) file.failWrite(raw);
             android.util.Log.e("IMTEST", "save failed: " + t);
         }
     }
 
     private void load() {
         File f = storeFile();
-        if (!f.exists() || f.length() > 8 * 1024 * 1024) return;
-        try (DataInputStream in = new DataInputStream(
-                new BufferedInputStream(new FileInputStream(f)))) {
+        File backup = new File(f.getAbsolutePath() + ".bak");
+        if ((!f.exists() && !backup.exists()) || f.length() > 8 * 1024 * 1024) return;
+        AtomicFile file = new AtomicFile(f);
+        try (DataInputStream in = new DataInputStream(new BufferedInputStream(file.openRead()))) {
             int ver = in.readInt();
             if (ver != 1) return;
             int n = in.readInt();
@@ -688,6 +675,16 @@ public class InkPad extends View {
             android.util.Log.e("IMTEST", "load failed: " + t);
             strokes.clear();
         }
+    }
+
+    /** 输入视图被系统移除前，丢弃未完成笔画并强制落盘。 */
+    @Override
+    protected void onDetachedFromWindow() {
+        rollbackCurrent();
+        finishStroke();
+        endGesture();
+        saveNow();
+        super.onDetachedFromWindow();
     }
 
     private void pushUndo() {
@@ -731,7 +728,7 @@ public class InkPad extends View {
         strokes.addAll(prev);
         current = null;
         invalidate();
-        scheduleSave();
+        saveNow();
     }
 
     public boolean canRedo() {
@@ -746,16 +743,16 @@ public class InkPad extends View {
         strokes.addAll(next);
         current = null;
         invalidate();
-        scheduleSave();
+        saveNow();
     }
 
     public void clear() {
-        scheduleSave();
         if (strokes.isEmpty()) return;
         pushUndo();
         strokes.clear();
         current = null;
         invalidate();
+        saveNow();
     }
 
     private void recomputeBounds() {
@@ -788,16 +785,35 @@ public class InkPad extends View {
         if (maxX <= minX || maxY <= minY) return null;
 
         float d = getResources().getDisplayMetrics().density;
-        float pad = 14 * d;   // 画布单位，与缩放无关
+        float maxSize = 0;
+        for (Stroke s : strokes) maxSize = Math.max(maxSize, (float) s.size);
+        float pad = 14 * d + maxSize * 0.55f;   // 半径 + 边距，避免粗笔画被裁掉
         int l = (int) Math.floor(minX - pad);
         int t = (int) Math.floor(minY - pad);
         int r = (int) Math.ceil(maxX + pad);
         int b = (int) Math.ceil(maxY + pad);
         if (r - l < 24 || b - t < 24) return null;
 
-        Bitmap bmp = Bitmap.createBitmap(r - l, b - t, Bitmap.Config.ARGB_8888);
+        int sourceW = r - l;
+        int sourceH = b - t;
+        double exportScale = Math.min(1d, Math.min(
+                MAX_EXPORT_SIDE / (double) sourceW,
+                MAX_EXPORT_SIDE / (double) sourceH));
+        exportScale = Math.min(exportScale, Math.sqrt(
+                MAX_EXPORT_PIXELS / ((double) sourceW * sourceH)));
+        int outW = Math.max(1, (int) Math.round(sourceW * exportScale));
+        int outH = Math.max(1, (int) Math.round(sourceH * exportScale));
+
+        Bitmap bmp;
+        try {
+            bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888);
+        } catch (Throwable ex) {
+            android.util.Log.e("IMTEST", "render bitmap failed: " + ex);
+            return null;
+        }
         Canvas c = new Canvas(bmp);
         c.drawColor(Color.WHITE);
+        c.scale((float) exportScale, (float) exportScale);
         c.translate(-l, -t);
         if (grid) drawGridOnExport(c, l, t, r, b);
         for (Stroke s : strokes) {

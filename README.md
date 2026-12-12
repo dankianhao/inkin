@@ -32,22 +32,24 @@
 ## 功能
 
 **手写**
-- 笔迹由 [`androidx.ink`](https://developer.android.com/develop/ui/views/touch-and-input/stylus-input/about-ink-api)（谷歌官方墨迹库）构建与渲染，支持压感
+- 笔迹使用移植自 [`perfect-freehand`](https://github.com/steveruizok/perfect-freehand) 的轮廓算法，和 Excalidraw 同源
 - 真实压感、跟手（读历史采样点 + `requestUnbufferedDispatch`）
-- 手掌误触：收到 `ACTION_CANCEL` 整笔回滚，笔在写时忽略手指
+- 手掌误触：系统取消事件整笔回滚，识别 `FLAG_CANCELED`，并用触控笔悬停状态忽略手掌
 - 双指缩放 / 平移，双击复位；笔是"物理笔"，放大写更细
-- 四色、三档粗细、网格、整笔橡皮、撤销
+- 四色、六档粗细、网格、整笔橡皮、撤销 / 重做
 
 **发送**
 - 豆包走 `commitContent`（唯一支持直传的），其他走 `Ctrl+V` 键盘事件
 - 发送前体检：没有输入连接就不发、**不清空笔迹**
+- 剪贴板写入失败时不继续假装发送
 - 失败不谎报
 
 **其他**
 - 贴底 / 悬浮两种形态，悬浮可拖动、可缩放
-- 笔迹持久化：进程被杀也不丢
+- 笔迹使用原子文件持久化，并在输入视图移除时强制落盘
 - 存档：发完自动存进 Obsidian vault，一天一篇 markdown（SAF，不需要存储权限）
 - 键盘切换：工具栏按钮 + 通知栏磁贴 + 桌面快捷方式
+- 密码类输入框禁用手写；配置了打字键盘时尝试自动切换过去
 
 ## 安装
 
@@ -66,28 +68,22 @@ adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SE
 
 ## 构建
 
-标准 Gradle 工程（AGP 8.6.1 / Gradle 8.7 / compileSdk 35）。
+不需要 Gradle，直接用 `aapt2 + javac + d8 + apksigner`。
 
-```bash
-gradle assembleRelease   # 用 app/.signing 里的发布密钥
-gradle assembleDebug     # 没有密钥时用它
+需要 **JDK 17** 和 Android SDK（`platform-34`、`build-tools 34.0.0`）。
+
+```powershell
+pwsh -File .\build.ps1 -Sdk "D:\AndroidToolchain\sdk" -Jdk "D:\AndroidToolchain\jdk"
 ```
 
-（仓库暂时没带 wrapper：生成 wrapper 要连 `services.gradle.org` 校验发行版，国内网络常常失败。
-本机直接装一份 Gradle 8.7 即可；能连上的话 `gradle wrapper` 可以补上。）
-
-产物在 `app/build/outputs/apk/`。
-
-**为什么用 Gradle**：笔迹渲染接的是谷歌官方的 [`androidx.ink`](https://developer.android.com/develop/ui/views/touch-and-input/stylus-input/about-ink-api)，
-它带 native 库，手搓的 aapt2/javac 构建拿不到 AAR 依赖。这也是包体积从 85 KB 涨到 5.5 MB 的原因
-（`libink.so` + `libgraphics-core.so`，已裁到 arm64-v8a / armeabi-v7a）。
+在 `app/` 下运行，产物是 `app/build/inkin.apk`。存在 `app/.signing` 时使用发布密钥，
+否则自动生成 debug 密钥。
 
 ## 已知限制
 
 - 悬浮形态下点面板外的区域时，目标 App 会清掉焦点，导致面板收起——这是为了让 App 能正常滚动而做的取舍
-- 面板位置和大小不持久化
-- 没有重做（redo）
 - 图标在 28px 以下时，输入框那条线基本看不见
+- 接了外接键盘时，系统默认不弹软键盘——需要在系统设置里打开「有实体键盘时也显示输入法」
 
 ## 设计文档
 

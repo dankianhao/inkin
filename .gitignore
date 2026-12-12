@@ -6,6 +6,9 @@ app/build/
 *.apk
 *.zip
 
+# 本地回退安装包
+.rollback/
+
 # 签名密钥（构建时自动生成；.signing 是发布密钥，务必自行备份）
 app/.signing/
 app/keystore/

@@ -43,13 +43,15 @@ public class Sender {
         }
     }
 
-    public static void putClipboard(Context ctx, Uri uri) {
+    public static boolean putClipboard(Context ctx, Uri uri) {
         try {
             ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm == null) return;
+            if (cm == null) return false;
             ClipData clip = ClipData.newUri(ctx.getContentResolver(), "handwriting", uri);
             cm.setPrimaryClip(clip);
+            return true;
         } catch (Throwable ignored) {
+            return false;
         }
     }
 

@@ -10,6 +10,7 @@ import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -189,7 +190,42 @@ public class InkImeService extends InputMethodService {
         super.onStartInputView(info, restarting);
         if (info != null && info.packageName != null) targetPkg = info.packageName;
         if (status != null) status.setText("目标: " + targetPkg);
+        if (isSensitiveInput(info)) {
+            if (pad != null) pad.setEnabled(false);
+            status.setText("密码输入：已禁用手写");
+            ui.post(this::leaveSensitiveInput);
+            return;
+        }
+        if (pad != null) pad.setEnabled(true);
         ui.post(this::applyLayout);
+    }
+
+    private boolean isSensitiveInput(EditorInfo info) {
+        if (info == null) return false;
+        int cls = info.inputType & InputType.TYPE_MASK_CLASS;
+        int variation = info.inputType & InputType.TYPE_MASK_VARIATION;
+        if (cls == InputType.TYPE_CLASS_TEXT) {
+            return variation == InputType.TYPE_TEXT_VARIATION_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    || variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD;
+        }
+        return cls == InputType.TYPE_CLASS_NUMBER
+                && variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD;
+    }
+
+    /**
+     * 密码类输入框不允许使用手写。优先自动切到用户配置的打字键盘；
+     * 没有权限或没有配置时直接收起墨入，避免把敏感内容写进画板。
+     */
+    private void leaveSensitiveInput() {
+        String typing = Prefs.typingIme(this);
+        if (typing != null && !typing.equals(ImeSwitch.OUR_ID) && ImeSwitch.set(this, typing)) {
+            toast("密码输入已切到打字键盘");
+            requestHideSelf(0);
+            return;
+        }
+        requestHideSelf(0);
+        toast("密码输入已禁用手写，请切换键盘");
     }
 
     // ---------------- 模式切换 ----------------
@@ -496,7 +532,8 @@ public class InkImeService extends InputMethodService {
 
         Bitmap bmp = pad.render();
         if (bmp == null) {
-            toast("笔迹太小");
+            status.setText("图片生成失败，笔迹已保留");
+            toast("无法生成图片，笔迹还在");
             return;
         }
         Uri uri = Sender.saveNew(this, bmp);
@@ -504,8 +541,6 @@ public class InkImeService extends InputMethodService {
             toast("存图失败");
             return;
         }
-        Sender.putClipboard(this, uri);
-
         if (Sender.commitFirst(targetPkg)) {
             boolean ok = false;
             try {
@@ -521,6 +556,12 @@ public class InkImeService extends InputMethodService {
             status.setText("直传被拒 → 改发 Ctrl+V");
         }
 
+        if (!Sender.putClipboard(this, uri)) {
+            status.setText("发送失败：无法写入剪贴板，笔迹已保留");
+            toast("无法写入剪贴板，笔迹还在");
+            return;
+        }
+
         final android.graphics.Bitmap shot = bmp;
         ui.postDelayed(() -> {
             InputConnection c2 = getCurrentInputConnection();
@@ -531,14 +572,15 @@ public class InkImeService extends InputMethodService {
                 return;
             }
             Sender.sendCtrlV(c2);
-            status.setText("已发 Ctrl+V → " + targetPkg);
+            status.setText("粘贴已触发 → " + targetPkg
+                    + "；请确认附件，未更新可点撤销恢复");
             maybeArchive(shot);
             if (pad != null) pad.clear();
 
             // 发完之后再看一眼：连接如果立刻没了，大概率被 App 忽略了
             ui.postDelayed(() -> {
                 if (getCurrentInputConnection() == null) {
-                    status.setText("已发 Ctrl+V，但输入框随后失焦 —— 请确认是否送达");
+                    status.setText("粘贴后输入框失焦 —— 请确认附件是否送达");
                 }
             }, 800);
         }, 120);
