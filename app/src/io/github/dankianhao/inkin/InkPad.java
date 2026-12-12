@@ -86,6 +86,8 @@ public class InkPad extends View {
     // 手势状态
     private boolean gesturing = false;
     private boolean ignoreUntilUp = false;
+    private boolean gestureNeedsRebase = false;   // 指针数量变了，下一帧重新取基线
+    private boolean gestureArmed = false;         // 死区：动够了才真正开始平移/缩放
     private float gestureStartSpan = 1f;
     private float gestureStartScale = 1f;
     private float gestureStartMidX = 0f, gestureStartMidY = 0f;
@@ -174,6 +176,12 @@ public class InkPad extends View {
         invalidate();
     }
 
+    /** 供外部在尺寸变化后调用，避免旧的 offset 把画布推到视野外。 */
+    public void clampView() {
+        clampOffsets();
+        invalidate();
+    }
+
     /** 视图坐标 → 画布坐标 */
     private float toCanvasX(float vx) {
         return (vx - offsetX) / scale;
@@ -236,9 +244,14 @@ public class InkPad extends View {
                 if (activeIsStylus && activePointerId >= 0) return true;
 
                 if (e.getPointerCount() >= 2) {
-                    // 第二根手指落下 → 撤销正在写的这一笔，进入缩放/平移
+                    // 手指数量变了，指针索引会重排——必须重新取基线，
+                    // 否则下一帧的 mid/span 会拿错指针，画面会突然跳到别处。
                     rollbackCurrent();
-                    beginGesture(e);
+                    if (gesturing) {
+                        gestureNeedsRebase = true;
+                    } else {
+                        beginGesture(e);
+                    }
                 }
                 return true;
             }
@@ -276,9 +289,14 @@ public class InkPad extends View {
             }
 
             case MotionEvent.ACTION_POINTER_UP: {
-                if (gesturing && e.getPointerCount() - 1 < 2) {
-                    endGesture();
-                    ignoreUntilUp = true;   // 剩下一根手指不要接着画
+                if (gesturing) {
+                    if (e.getPointerCount() - 1 >= 2) {
+                        // 还有两根以上：下一帧要重新取基线（索引又变了）
+                        gestureNeedsRebase = true;
+                    } else {
+                        endGesture();
+                        ignoreUntilUp = true;   // 剩下一根手指不要接着画
+                    }
                 }
                 return true;
             }
@@ -312,6 +330,7 @@ public class InkPad extends View {
 
     private void beginGesture(MotionEvent e) {
         gesturing = true;
+        gestureArmed = false;          // 重新从死区开始
         gestureStartSpan = span(e);
         gestureStartScale = scale;
         gestureStartMidX = midX(e);
@@ -322,8 +341,26 @@ public class InkPad extends View {
 
     private void updateGesture(MotionEvent e) {
         if (e.getPointerCount() < 2) return;
+
+        // 指针数量刚变过（第三根手指落下 / 抬起一根）：用当前的指针重新取基线，
+        // 这一帧不做任何变换，避免索引重排造成的跳变。
+        if (gestureNeedsRebase) {
+            beginGesture(e);
+            gestureNeedsRebase = false;
+            return;
+        }
+
         float span = span(e);
         if (gestureStartSpan <= 0 || span <= 0) return;
+
+        // 死区：两根手指刚放上去时的小幅抖动不该让画布跑掉
+        float dmid = (float) Math.hypot(midX(e) - gestureStartMidX, midY(e) - gestureStartMidY);
+        float dspan = Math.abs(span / gestureStartSpan - 1f);
+        if (!gestureArmed) {
+            float deadPx = 10 * getResources().getDisplayMetrics().density;
+            if (dmid < deadPx && dspan < 0.06f) return;
+            gestureArmed = true;
+        }
 
         float newScale = gestureStartScale * (span / gestureStartSpan);
         newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
@@ -335,7 +372,25 @@ public class InkPad extends View {
         scale = newScale;
         offsetX = midX(e) - cx * scale;
         offsetY = midY(e) - cy * scale;
+        clampOffsets();
         invalidate();
+    }
+
+    /**
+     * 画布不能被推到视野之外：始终保证至少 20% 的画布还看得见。
+     * 这是防止"一失手就一片空白、再也找不回来"的最后一道防线。
+     */
+    private void clampOffsets() {
+        int w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        float minOX = w * 0.2f - w * scale;
+        float maxOX = w * 0.8f;
+        float minOY = h * 0.2f - h * scale;
+        float maxOY = h * 0.8f;
+        if (minOX > maxOX) { float m = (minOX + maxOX) / 2f; minOX = maxOX = m; }
+        if (minOY > maxOY) { float m = (minOY + maxOY) / 2f; minOY = maxOY = m; }
+        offsetX = Math.max(minOX, Math.min(maxOX, offsetX));
+        offsetY = Math.max(minOY, Math.min(maxOY, offsetY));
     }
 
     private void endGesture() {
@@ -649,6 +704,9 @@ public class InkPad extends View {
         for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
     }
 }
+
+
+
 
 
 
