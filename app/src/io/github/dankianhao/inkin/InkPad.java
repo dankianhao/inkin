@@ -90,8 +90,10 @@ public class InkPad extends View {
 
     /** 最近一次触控笔接触的时间（uptimeMillis）。笔在用的期间，手指一律不认。 */
     private long lastStylusAt = 0;
+    /** 笔是否悬停在屏幕上方（离得很近）。 */
+    private boolean stylusHovering = false;
     /** 笔离开屏幕后，手指继续被忽略的时长。 */
-    private static final long STYLUS_GRACE_MS = 8000;
+    private static final long STYLUS_GRACE_MS = 2500;
     private boolean gestureArmed = false;         // 死区：动够了才真正开始平移/缩放
     private float gestureStartSpan = 1f;
     private float gestureStartScale = 1f;
@@ -277,6 +279,13 @@ public class InkPad extends View {
         gestures.onTouchEvent(e);
 
         int am = e.getActionMasked();
+
+        // 官方推荐的防手掌误触：系统判定为手掌时会打 FLAG_CANCELED，
+        // 直接整组丢弃，不用自己猜哪个指针是手掌。
+        if ((e.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+            android.util.Log.e("IMTEST", "palm flagged by system, drop " + actionName(am));
+            return true;
+        }
 
         // 有笔参与就记一笔时间；之后一段时间内手指完全不做数。
         if (stylusIndex(e) >= 0) {
@@ -531,10 +540,34 @@ public class InkPad extends View {
         return s >= 0 ? s : fallback;
     }
 
-    /** 握笔期间：最近一次笔触在 STYLUS_GRACE_MS 之内。 */
+    /**
+     * 笔是否"在用"：
+     *   1. 笔悬停在屏幕上方（离得近）—— 最可靠的信号，笔一离开悬停就结束
+     *   2. 或者刚接触过屏幕（短宽限，兜住悬停事件丢失的情况）
+     */
     private boolean stylusActive() {
+        if (stylusHovering) return true;
         long now = android.os.SystemClock.uptimeMillis();
         return lastStylusAt > 0 && (now - lastStylusAt) < STYLUS_GRACE_MS;
+    }
+
+    /** 笔悬停：这是"准备写字"的信号，比计时器准得多。 */
+    @Override
+    public boolean onGenericMotionEvent(MotionEvent e) {
+        int a = e.getActionMasked();
+        if (a == MotionEvent.ACTION_HOVER_ENTER || a == MotionEvent.ACTION_HOVER_MOVE) {
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                int t = e.getToolType(i);
+                if (t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER) {
+                    stylusHovering = true;
+                    lastStylusAt = android.os.SystemClock.uptimeMillis();
+                    break;
+                }
+            }
+        } else if (a == MotionEvent.ACTION_HOVER_EXIT) {
+            stylusHovering = false;
+        }
+        return super.onGenericMotionEvent(e);
     }
 
     private int stylusIndex(MotionEvent e) {
@@ -784,6 +817,7 @@ public class InkPad extends View {
         for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
     }
 }
+
 
 
 
