@@ -98,13 +98,14 @@ public class InkImeService extends InputMethodService {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.addView(button("发送", 0xFF1565C0, v -> sendImage()), fixLp(d, 76));
         bar.addView(button("撤销", 0xFF777777, v -> pad.undo()), fixLp(d, 64));
+        bar.addView(button("重做", 0xFF777777, v -> pad.redo()), fixLp(d, 64));
         eraserBtn = button("橡皮", 0xFF777777, v -> toggleEraser());
         bar.addView(eraserBtn, fixLp(d, 64));
         bar.addView(button("清空", 0xFF777777, v -> pad.clear()), fixLp(d, 64));
         colorBtn = button("颜色", InkPad.COLORS[0], v -> togglePicker(PICKER_COLOR));
         colorBtn.setTextSize(11);
         bar.addView(colorBtn, fixLp(d, 64));
-        sizeBtn = button(InkPad.SIZE_NAMES[1], 0xFF777777, v -> togglePicker(PICKER_SIZE));
+        sizeBtn = button(InkPad.SIZE_NAMES[InkPad.DEFAULT_SIZE_INDEX], 0xFF777777, v -> togglePicker(PICKER_SIZE));
         bar.addView(sizeBtn, fixLp(d, 64));
         gridBtn = button("网格", 0xFF777777, v -> toggleGrid());
         bar.addView(gridBtn, fixLp(d, 64));
@@ -160,7 +161,17 @@ public class InkImeService extends InputMethodService {
                 (int) (CORNER_DP * d), (int) (CORNER_DP * d)));
         corner.setVisibility(View.GONE);
 
-        android.util.Log.e("IMTEST", "onCreateInputView built, root=" + root);
+        // 恢复上次的形态和位置（贴底/悬浮、悬浮面板的坐标和大小）
+        floating = Prefs.floating(this);
+        px = Prefs.panelX(this);
+        py = Prefs.panelY(this);
+        panelW = Prefs.panelW(this);
+        panelH = Prefs.panelH(this);
+        userMoved = px >= 0 && py >= 0;
+        modeBtn.setText(floating ? "贴底" : "悬浮");
+
+        android.util.Log.e("IMTEST", "onCreateInputView built, root=" + root
+                + " restored floating=" + floating + " px=" + px + " py=" + py);
         ui.post(this::applyLayout);
         return root;
     }
@@ -203,7 +214,7 @@ public class InkImeService extends InputMethodService {
         } else {
             for (int i = 0; i < InkPad.SIZES.length; i++) {
                 final int idx = i;
-                int dia = 10 + i * 6;
+                int dia = 8 + i * 5;
                 picker.addView(dot(0xFF333333, dia, pad.sizeIndex() == i, v -> {
                     pad.selectSize(idx);
                     if (sizeBtn != null) sizeBtn.setText(InkPad.SIZE_NAMES[idx]);
@@ -324,6 +335,7 @@ public class InkImeService extends InputMethodService {
         modeBtn.setText(floating ? "贴底" : "悬浮");
         if (!floating) { panelW = -1; panelH = -1; userMoved = false; }
         applyLayout();
+        saveGeometry();
         toast(floating ? "已切到悬浮：可以拖动和缩放" : "已切回贴底");
     }
 
@@ -422,6 +434,7 @@ public class InkImeService extends InputMethodService {
                 applyLayout();
                 return true;
             case MotionEvent.ACTION_UP:
+                saveGeometry();
                 return true;
             default:
                 return false;
@@ -443,10 +456,15 @@ public class InkImeService extends InputMethodService {
                 applyLayout();
                 return true;
             case MotionEvent.ACTION_UP:
+                saveGeometry();
                 return true;
             default:
                 return false;
         }
+    }
+
+    private void saveGeometry() {
+        Prefs.savePanel(this, floating, px, py, panelW, panelH);
     }
 
     // ---------------- 发送 ----------------
@@ -548,6 +566,8 @@ public class InkImeService extends InputMethodService {
         Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 }
+
+
 
 
 

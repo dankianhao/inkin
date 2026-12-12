@@ -36,8 +36,10 @@ public class InkPad extends View {
     public static final int[] COLORS = {0xFF111111, 0xFFD32F2F, 0xFF1565C0, 0xFF2E7D32};
     public static final String[] COLOR_NAMES = {"黑", "红", "蓝", "绿"};
 
-    public static final double[] SIZES = {20, 34, 48};
-    public static final String[] SIZE_NAMES = {"细", "中", "粗"};
+    /** 六档粗细，从极细到很粗。前几档是给高密度屏幕用的，平板上原来最细那档都嫌粗。 */
+    public static final double[] SIZES = {7, 11, 16, 22, 30, 42};
+    public static final String[] SIZE_NAMES = {"极细", "很细", "细", "中", "粗", "很粗"};
+    public static final int DEFAULT_SIZE_INDEX = 2;
 
     private static final double PEN_THINNING = 0.55;
     private static final float MIN_SCALE = 0.35f;
@@ -68,11 +70,12 @@ public class InkPad extends View {
 
     private final List<Stroke> strokes = new ArrayList<>();
     private final List<List<Stroke>> undoStack = new ArrayList<>();
+    private final List<List<Stroke>> redoStack = new ArrayList<>();
     private Stroke current;
     private boolean eraser = false;
 
     private int colorIndex = 0;
-    private int sizeIndex = 1;
+    private int sizeIndex = DEFAULT_SIZE_INDEX;
     private boolean grid = false;
 
     // 视图变换
@@ -523,6 +526,7 @@ public class InkPad extends View {
         List<Stroke> snap = new ArrayList<>(strokes);
         undoStack.add(snap);
         if (undoStack.size() > 30) undoStack.remove(0);
+        redoStack.clear();   // 有新编辑动作，重做历史作废
     }
 
     private void eraseAt(float x, float y) {
@@ -551,14 +555,30 @@ public class InkPad extends View {
     }
 
     public void undo() {
+        if (undoStack.isEmpty()) return;
+        redoStack.add(new ArrayList<>(strokes));
+        if (redoStack.size() > 30) redoStack.remove(0);
+        List<Stroke> prev = undoStack.remove(undoStack.size() - 1);
+        strokes.clear();
+        strokes.addAll(prev);
+        current = null;
+        invalidate();
         scheduleSave();
-        if (!undoStack.isEmpty()) {
-            List<Stroke> prev = undoStack.remove(undoStack.size() - 1);
-            strokes.clear();
-            strokes.addAll(prev);
-            current = null;
-            invalidate();
-        }
+    }
+
+    public boolean canRedo() {
+        return !redoStack.isEmpty();
+    }
+
+    public void redo() {
+        if (redoStack.isEmpty()) return;
+        undoStack.add(new ArrayList<>(strokes));
+        List<Stroke> next = redoStack.remove(redoStack.size() - 1);
+        strokes.clear();
+        strokes.addAll(next);
+        current = null;
+        invalidate();
+        scheduleSave();
     }
 
     public void clear() {
@@ -629,6 +649,7 @@ public class InkPad extends View {
         for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
     }
 }
+
 
 
 
