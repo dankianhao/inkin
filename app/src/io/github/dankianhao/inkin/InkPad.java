@@ -87,6 +87,11 @@ public class InkPad extends View {
     private boolean gesturing = false;
     private boolean ignoreUntilUp = false;
     private boolean gestureNeedsRebase = false;   // 指针数量变了，下一帧重新取基线
+
+    /** 最近一次触控笔接触的时间（uptimeMillis）。笔在用的期间，手指一律不认。 */
+    private long lastStylusAt = 0;
+    /** 笔离开屏幕后，手指继续被忽略的时长。 */
+    private static final long STYLUS_GRACE_MS = 8000;
     private boolean gestureArmed = false;         // 死区：动够了才真正开始平移/缩放
     private float gestureStartSpan = 1f;
     private float gestureStartScale = 1f;
@@ -96,6 +101,49 @@ public class InkPad extends View {
     private int activePointerId = -1;
     private boolean activeIsStylus;
     private boolean activeIsEraserStroke;
+
+    // ---------------- 调试日志 ----------------
+
+    private static String actionName(int a) {
+        switch (a) {
+            case MotionEvent.ACTION_DOWN: return "DOWN";
+            case MotionEvent.ACTION_UP: return "UP";
+            case MotionEvent.ACTION_MOVE: return "MOVE";
+            case MotionEvent.ACTION_CANCEL: return "CANCEL";
+            case MotionEvent.ACTION_POINTER_DOWN: return "PTR_DOWN";
+            case MotionEvent.ACTION_POINTER_UP: return "PTR_UP";
+            default: return String.valueOf(a);
+        }
+    }
+
+    private static String toolName(int t) {
+        switch (t) {
+            case MotionEvent.TOOL_TYPE_FINGER: return "FINGER";
+            case MotionEvent.TOOL_TYPE_STYLUS: return "STYLUS";
+            case MotionEvent.TOOL_TYPE_MOUSE: return "MOUSE";
+            case MotionEvent.TOOL_TYPE_ERASER: return "ERASER";
+            default: return "T" + t;
+        }
+    }
+
+    private void logEvent(String where, MotionEvent e) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(where).append(' ').append(actionName(e.getActionMasked()))
+          .append(" n=").append(e.getPointerCount());
+        for (int i = 0; i < e.getPointerCount() && i < 5; i++) {
+            sb.append(" {i").append(i)
+              .append(" id").append(e.getPointerId(i))
+              .append(' ').append(toolName(e.getToolType(i)))
+              .append(" p").append(String.format("%.2f", e.getPressure(i)))
+              .append(" x").append((int) e.getX(i))
+              .append(" y").append((int) e.getY(i)).append('}');
+        }
+        if (gesturing) {
+            sb.append(" GEST scale=").append(String.format("%.2f", scale))
+              .append(" off=").append((int) offsetX).append(',').append((int) offsetY);
+        }
+        android.util.Log.e("IMTEST", sb.toString());
+    }
 
     private final Paint ink = new Paint();
     private final Paint paper = new Paint();
@@ -228,6 +276,22 @@ public class InkPad extends View {
     public boolean onTouchEvent(MotionEvent e) {
         gestures.onTouchEvent(e);
 
+        int am = e.getActionMasked();
+
+        // 有笔参与就记一笔时间；之后一段时间内手指完全不做数。
+        if (stylusIndex(e) >= 0) {
+            lastStylusAt = android.os.SystemClock.uptimeMillis();
+        } else if (stylusActive()) {
+            // 笔刚用过，这个事件又没有笔 —— 是手掌/手指，直接吃掉，
+            // 既不起笔，也不参与缩放平移。手掌压屏推走画布就是这里进来的。
+            android.util.Log.e("IMTEST", "ignore non-stylus while pen in use: "
+                    + actionName(am) + " n=" + e.getPointerCount());
+            return true;
+        }
+        if (am != MotionEvent.ACTION_MOVE || gesturing) {
+            logEvent("TOUCH", e);
+        }
+
         switch (e.getActionMasked()) {
 
             case MotionEvent.ACTION_DOWN: {
@@ -329,6 +393,9 @@ public class InkPad extends View {
     // ---------------- 手势 ----------------
 
     private void beginGesture(MotionEvent e) {
+        android.util.Log.e("IMTEST", "beginGesture span=" + (int) span(e)
+                + " mid=" + (int) midX(e) + "," + (int) midY(e)
+                + " scale=" + String.format("%.2f", scale));
         gesturing = true;
         gestureArmed = false;          // 重新从死区开始
         gestureStartSpan = span(e);
@@ -369,10 +436,17 @@ public class InkPad extends View {
         float cx = (gestureStartMidX - gestureStartOffsetX) / gestureStartScale;
         float cy = (gestureStartMidY - gestureStartOffsetY) / gestureStartScale;
 
+        float oldOx = offsetX, oldOy = offsetY, oldScale = scale;
         scale = newScale;
         offsetX = midX(e) - cx * scale;
         offsetY = midY(e) - cy * scale;
         clampOffsets();
+        if (Math.abs(offsetX - oldOx) > 30 || Math.abs(offsetY - oldOy) > 30
+                || Math.abs(scale - oldScale) > 0.05f) {
+            android.util.Log.e("IMTEST", "PAN d=" + (int) (offsetX - oldOx) + ","
+                    + (int) (offsetY - oldOy) + " scale " + String.format("%.2f", oldScale)
+                    + "->" + String.format("%.2f", scale));
+        }
         invalidate();
     }
 
@@ -455,6 +529,12 @@ public class InkPad extends View {
     private int preferStylusIndex(MotionEvent e, int fallback) {
         int s = stylusIndex(e);
         return s >= 0 ? s : fallback;
+    }
+
+    /** 握笔期间：最近一次笔触在 STYLUS_GRACE_MS 之内。 */
+    private boolean stylusActive() {
+        long now = android.os.SystemClock.uptimeMillis();
+        return lastStylusAt > 0 && (now - lastStylusAt) < STYLUS_GRACE_MS;
     }
 
     private int stylusIndex(MotionEvent e) {
@@ -704,6 +784,9 @@ public class InkPad extends View {
         for (float y = startY; y < b; y += step) c.drawLine(l, y, r, y, gridPaint);
     }
 }
+
+
+
 
 
 
