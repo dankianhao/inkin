@@ -2,14 +2,15 @@ package io.github.dankianhao.inkin;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.InputMethodInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -20,193 +21,248 @@ import android.widget.Toast;
 
 import java.util.List;
 
-/**
- * 设置页，两件事：
- *   1. 存档目录（选一次，之后自动存档）
- *   2. 键盘切换：指定「打字键盘」，并提供一个切回手写板的入口
- */
+/** 墨入设置：输入法选择、切换权限和 SAF 存档。 */
 public class SettingsActivity extends Activity {
 
     private static final int REQ_TREE = 1001;
-    private static final String OUR_ID = "io.github.dankianhao.inkin/.InkImeService";
 
+    private LinearLayout imeContainer;
+    private TextView currentText;
+    private TextView permissionText;
     private TextView pathText;
     private CheckBox enableBox;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setTheme(android.R.style.Theme_DeviceDefault_Light);
+        setTheme(android.R.style.Theme_DeviceDefault_Light_NoActionBar);
 
+        Intent intent = getIntent();
+        if (intent != null && "picker".equals(intent.getStringExtra("do"))) {
+            openPicker();
+            finish();
+            return;
+        }
+        if (intent != null && "back_to_pad".equals(intent.getStringExtra("do"))) {
+            boolean ok = ImeSwitch.set(this, ImeSwitch.OUR_ID);
+            Toast.makeText(this, ok ? "已切回墨入" : "没有直接切换权限",
+                    Toast.LENGTH_SHORT).show();
+            if (!ok) openPicker();
+            finish();
+            return;
+        }
+
+        setContentView(buildScreen());
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (imeContainer != null) refresh();
+    }
+
+    private View buildScreen() {
         float d = getResources().getDisplayMetrics().density;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(InkUi.PAPER);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding((int) (20 * d), (int) (24 * d), (int) (20 * d), (int) (24 * d));
+        root.setPadding(InkUi.dp(this, 22), InkUi.dp(this, 26),
+                InkUi.dp(this, 22), InkUi.dp(this, 32));
+        scroll.addView(root, new ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // ---------------- 键盘 ----------------
-        TextView title = new TextView(this);
-        title.setText("键盘切换");
-        title.setTextSize(20);
+        TextView title = InkUi.text(this, "墨入", 28, InkUi.INK);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         root.addView(title);
 
-        TextView kbDesc = new TextView(this);
-        kbDesc.setText("墨入是输入法，接管了系统键盘。打字时点工具栏的「键盘」一键切走；"
-                + "要切回来，用下面的按钮。\n选一个你平时打字的键盘：");
-        kbDesc.setTextSize(13);
-        kbDesc.setPadding(0, (int) (8 * d), 0, (int) (10 * d));
-        root.addView(kbDesc);
+        TextView subtitle = InkUi.text(this,
+                "手写、图片与输入法的安静工具箱", 13, InkUi.MUTED);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        subLp.bottomMargin = InkUi.dp(this, 20);
+        root.addView(subtitle, subLp);
 
-        addImeList(root, d);
+        LinearLayout hero = card();
+        TextView heroLabel = InkUi.text(this, "当前输入状态", 12, InkUi.MUTED);
+        hero.addView(heroLabel);
+        currentText = InkUi.text(this, "", 19, InkUi.INK);
+        currentText.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        currentText.setPadding(0, InkUi.dp(this, 4), 0, InkUi.dp(this, 12));
+        hero.addView(currentText);
 
-        Button back = new Button(this);
-        back.setText("切回墨入");
-        back.setOnClickListener(v -> switchBack());
-        root.addView(back, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout heroActions = new LinearLayout(this);
+        heroActions.setOrientation(LinearLayout.HORIZONTAL);
+        Button back = actionButton("切回墨入", true);
+        back.setOnClickListener(v -> switchBackToInk());
+        heroActions.addView(back, weightLp(1));
+        Button pick = actionButton("选择输入法", false);
+        pick.setOnClickListener(v -> openPicker());
+        heroActions.addView(pick, weightLp(1));
+        hero.addView(heroActions);
+        root.addView(hero, cardLp());
 
-        // ---------------- 存档 ----------------
-        TextView title2 = new TextView(this);
-        title2.setText("\n手写存档");
-        title2.setTextSize(20);
-        root.addView(title2);
+        root.addView(sectionTitle("打字键盘", "选择从墨入切出去时使用的键盘"));
+        LinearLayout imeCard = card();
+        imeContainer = new LinearLayout(this);
+        imeContainer.setOrientation(LinearLayout.VERTICAL);
+        imeCard.addView(imeContainer);
+        permissionText = InkUi.text(this, "", 12, InkUi.MUTED);
+        permissionText.setPadding(0, InkUi.dp(this, 10), 0, 0);
+        imeCard.addView(permissionText);
+        Button systemSettings = actionButton("打开系统输入法设置", false);
+        systemSettings.setOnClickListener(v -> openSystemImeSettings());
+        LinearLayout.LayoutParams sysLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 44));
+        sysLp.topMargin = InkUi.dp(this, 10);
+        imeCard.addView(systemSettings, sysLp);
+        root.addView(imeCard, cardLp());
 
-        TextView desc = new TextView(this);
-        desc.setText("每次把手写发给 AI 之后，在这里留一份原件，并记录到当天的笔记。");
-        desc.setTextSize(13);
-        desc.setPadding(0, (int) (8 * d), 0, (int) (10 * d));
-        root.addView(desc);
+        root.addView(sectionTitle("手写存档", "发送后保留原件，并追加到当天笔记"));
+        LinearLayout archiveCard = card();
+        TextView pathLabel = InkUi.text(this, "当前目录", 12, InkUi.MUTED);
+        archiveCard.addView(pathLabel);
+        pathText = InkUi.text(this, "", 13, InkUi.INK);
+        pathText.setPadding(0, InkUi.dp(this, 4), 0, InkUi.dp(this, 10));
+        pathText.setTextIsSelectable(true);
+        archiveCard.addView(pathText);
 
-        TextView label = new TextView(this);
-        label.setText("当前目录");
-        label.setTextSize(13);
-        root.addView(label);
-
-        pathText = new TextView(this);
-        pathText.setTextSize(13);
-        pathText.setPadding(0, (int) (4 * d), 0, (int) (10 * d));
-        root.addView(pathText);
-
-        Button pick = new Button(this);
-        pick.setText("选择目录…");
-        pick.setOnClickListener(v -> pickTree());
-        root.addView(pick, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Button choose = actionButton("选择目录…", false);
+        choose.setOnClickListener(v -> pickTree());
+        archiveCard.addView(choose, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 44)));
 
         enableBox = new CheckBox(this);
         enableBox.setText("发送后自动存档");
         enableBox.setTextSize(14);
+        enableBox.setTextColor(InkUi.INK);
+        enableBox.setPadding(0, InkUi.dp(this, 8), 0, 0);
         enableBox.setOnCheckedChangeListener((b, checked) -> {
             if (checked && Archiver.treeUri(this) == null) {
                 b.setChecked(false);
-                Toast.makeText(this, "先选一个目录", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "先选择一个目录", Toast.LENGTH_SHORT).show();
                 return;
             }
             Archiver.setEnabled(this, checked);
         });
-        root.addView(enableBox);
+        archiveCard.addView(enableBox);
 
-        TextView hint = new TextView(this);
-        hint.setText("\n存下来的结构：\n  你选的目录 / 手写练习 / 2026-12 / 20261211-203015.png\n"
-                + "  每天一个笔记：2026-12-11.md，新条目自动追加在后面");
-        hint.setTextSize(12);
-        hint.setGravity(Gravity.START);
-        root.addView(hint);
+        TextView hint = InkUi.text(this,
+                "目录 / 手写练习 / 年-月 /\n每天一个 Markdown 笔记",
+                12, InkUi.FAINT);
+        hint.setPadding(0, InkUi.dp(this, 8), 0, 0);
+        archiveCard.addView(hint);
+        root.addView(archiveCard, cardLp());
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(root);
-        setContentView(scroll);
-        refresh();
+        TextView footer = InkUi.text(this,
+                "墨入 " + versionName() + " · 本地处理，不读取目标 App 内容",
+                11, InkUi.FAINT);
+        footer.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams footerLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        footerLp.topMargin = InkUi.dp(this, 24);
+        root.addView(footer, footerLp);
 
-        // 磁贴没有切换权限时拉起的：弹系统选择器，不留界面
-        Intent it0 = getIntent();
-        if (it0 != null && "picker".equals(it0.getStringExtra("do"))) {
-            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                try {
-                    InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                    if (imm != null) imm.showInputMethodPicker();
-                } catch (Throwable ignored) {
-                }
-                finish();
-            }, 200);
-            return;
-        }
-
-        // 从桌面快捷方式进来：直接切换，不留界面
-        Intent it = getIntent();
-        if (it != null && "back_to_pad".equals(it.getStringExtra("do"))) {
-            boolean ok = ImeSwitch.set(this, OUR_ID);
-            Toast.makeText(this, ok ? "已切回墨入" : "没有切换权限（需要用 adb 授权）",
-                    Toast.LENGTH_SHORT).show();
-            finish();
-        }
+        return scroll;
     }
 
-    /** 列出除我们以外的已启用输入法，点一下设为打字键盘。 */
-    private void addImeList(LinearLayout root, float d) {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm == null) return;
-        List<InputMethodInfo> list = imm.getEnabledInputMethodList();
-        String current = Prefs.typingIme(this);
+    private void refresh() {
+        List<ImeCatalog.Entry> entries = ImeCatalog.load(this);
+        String target = Prefs.typingIme(this);
+        String currentId = ImeSwitch.current(this);
+        String currentLabel = labelFor(entries, currentId);
+        currentText.setText("当前：" + (currentLabel == null ? "未知键盘" : currentLabel));
 
-        for (InputMethodInfo info : list) {
-            String id = info.getId();
-            if (OUR_ID.equals(id)) continue;
-
-            String label = info.loadLabel(getPackageManager()).toString();
-
-            Button b = new Button(this);
-            b.setText((id.equals(current) ? "✓ " : "　") + label);
-            b.setAllCaps(false);
-            b.setTextSize(14);
-            b.setOnClickListener(v -> {
-                Prefs.setTypingIme(this, id);
-                Toast.makeText(this, "打字键盘设为：" + label, Toast.LENGTH_SHORT).show();
-                recreate();
-            });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.bottomMargin = (int) (4 * d);
-            root.addView(b, lp);
+        imeContainer.removeAllViews();
+        boolean hasTarget = false;
+        for (ImeCatalog.Entry entry : entries) {
+            if (entry.ours) continue;
+            if (entry.id.equals(target)) hasTarget = true;
+            imeContainer.addView(imeRow(entry, entry.id.equals(target)));
         }
+        if (!hasTarget) {
+            View row = imeRow(new ImeCatalog.Entry("", "尚未选择打字键盘",
+                    true, false), false);
+            row.setClickable(false);
+            imeContainer.addView(row, 0);
+        }
+
+        permissionText.setText(ImeSwitch.canWrite(this)
+                ? "一键切换权限：已授权"
+                : "一键切换权限：未授权，将使用系统选择器");
+        pathText.setText(Archiver.describe(this));
+        enableBox.setChecked(Archiver.enabled(this));
     }
 
-    /**
-     * 切回手写板。
-     * 非当前输入法未必有权直接设置，所以先试 setInputMethod，失败再弹系统选择器。
-     */
-    private void switchBack() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (imm == null) return;
-
-        boolean triedNow = ImeSwitch.set(this, OUR_ID);
-        if (!triedNow) {
-            try {
-                android.os.IBinder token = getWindow().getDecorView().getWindowToken();
-                imm.setInputMethod(token, OUR_ID);
-                triedNow = true;
-            } catch (Throwable t) {
-                android.util.Log.e("IMTEST", "setInputMethod from activity failed: " + t);
-            }
-        }
-        final boolean tried = triedNow;
-
-        new Handler(Looper.getMainLooper()).postDelayed(() -> {
-            String cur = Settings.Secure.getString(getContentResolver(),
-                    Settings.Secure.DEFAULT_INPUT_METHOD);
-            if (!OUR_ID.equals(cur)) {
-                if (!tried) {
-                    Toast.makeText(this, "直接切换被拒绝，请在选择器里选「墨入」",
-                            Toast.LENGTH_LONG).show();
-                }
-                try {
-                    imm.showInputMethodPicker();
-                } catch (Throwable ignored) {
-                }
+    private View imeRow(ImeCatalog.Entry entry, boolean selected) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(InkUi.dp(this, 12), InkUi.dp(this, 10),
+                InkUi.dp(this, 12), InkUi.dp(this, 10));
+        row.setBackground(InkUi.ripple(
+                InkUi.shape(selected ? InkUi.ACCENT_SOFT : InkUi.SURFACE,
+                        12, selected ? InkUi.ACCENT : InkUi.LINE, 1, this),
+                0x22000000));
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            if (entry.id.isEmpty()) return;
+            if (entry.enabled) {
+                Prefs.setTypingIme(this, entry.id);
+                refresh();
             } else {
-                Toast.makeText(this, "已切回墨入", Toast.LENGTH_SHORT).show();
+                openSystemImeSettings();
             }
-        }, 400);
+        });
+
+        TextView mark = InkUi.text(this, selected ? "✓" : "·", 18,
+                selected ? InkUi.ACCENT : InkUi.FAINT);
+        mark.setGravity(Gravity.CENTER);
+        row.addView(mark, new LinearLayout.LayoutParams(
+                InkUi.dp(this, 30), InkUi.dp(this, 34)));
+
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView name = InkUi.text(this, entry.label, 15, InkUi.INK);
+        text.addView(name);
+        String state;
+        if (!entry.enabled) state = "未启用 · 点按前往系统设置";
+        else if (selected) state = "已设为从墨入切出的键盘";
+        else state = "已启用";
+        text.addView(InkUi.text(this, state, 11,
+                entry.enabled ? InkUi.MUTED : InkUi.DANGER));
+        row.addView(text, weightLp(1));
+        return row;
+    }
+
+    private String labelFor(List<ImeCatalog.Entry> entries, String id) {
+        for (ImeCatalog.Entry entry : entries) {
+            if (entry.id.equals(id)) return entry.label;
+        }
+        return null;
+    }
+
+    private void switchBackToInk() {
+        if (ImeSwitch.set(this, ImeSwitch.OUR_ID)) {
+            Toast.makeText(this, "已切回墨入", Toast.LENGTH_SHORT).show();
+            finish();
+        } else {
+            openPicker();
+        }
+    }
+
+    private void openPicker() {
+        startActivity(new Intent(this, PickerActivity.class));
+    }
+
+    private void openSystemImeSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS));
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开系统输入法设置", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void pickTree() {
@@ -217,7 +273,7 @@ public class SettingsActivity extends Activity {
         try {
             startActivityForResult(i, REQ_TREE);
         } catch (Throwable t) {
-            Toast.makeText(this, "打不开目录选择器: " + t, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "打不开目录选择器", Toast.LENGTH_LONG).show();
         }
     }
 
@@ -229,23 +285,71 @@ public class SettingsActivity extends Activity {
         if (uri == null) return;
         try {
             getContentResolver().takePersistableUriPermission(uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Throwable ignored) {
         }
         Archiver.setTreeUri(this, uri);
         Archiver.setEnabled(this, true);
         refresh();
-        Toast.makeText(this, "目录已设置，之后发图会自动存档", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "目录已设置", Toast.LENGTH_SHORT).show();
     }
 
-    private void refresh() {
-        pathText.setText(Archiver.describe(this));
-        enableBox.setChecked(Archiver.enabled(this));
+    private LinearLayout card() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(InkUi.dp(this, 16), InkUi.dp(this, 16),
+                InkUi.dp(this, 16), InkUi.dp(this, 16));
+        card.setBackground(InkUi.shape(InkUi.SURFACE, 18,
+                InkUi.LINE, 1, this));
+        card.setElevation(InkUi.dp(this, 1));
+        return card;
+    }
+
+    private View sectionTitle(String title, String hint) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(0, InkUi.dp(this, 24), 0, InkUi.dp(this, 9));
+        TextView t = InkUi.text(this, title, 17, InkUi.INK);
+        t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        block.addView(t);
+        block.addView(InkUi.text(this, hint, 12, InkUi.MUTED));
+        return block;
+    }
+
+    private LinearLayout.LayoutParams cardLp() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = InkUi.dp(this, 8);
+        return lp;
+    }
+
+    private Button actionButton(String text, boolean primary) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextSize(13);
+        b.setTextColor(primary ? 0xFFFFFFFF : InkUi.INK);
+        b.setMinHeight(0);
+        b.setMinWidth(0);
+        b.setPadding(InkUi.dp(this, 10), 0, InkUi.dp(this, 10), 0);
+        int fill = primary ? InkUi.ACCENT : 0xFFF3F4F1;
+        b.setBackground(InkUi.ripple(InkUi.shape(fill, 12, this), 0x22000000));
+        return b;
+    }
+
+    private LinearLayout.LayoutParams weightLp(int weight) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, weight);
+        lp.setMarginEnd(InkUi.dp(this, 6));
+        return lp;
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) {
+            return "?";
+        }
     }
 }
-
-
-
-
-
-

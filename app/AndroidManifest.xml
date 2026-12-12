@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.dankianhao.inkin"
-    android:versionCode="1"
-    android:versionName="0.1.0">
+    android:versionCode="3"
+    android:versionName="0.3.0">
 
     <uses-sdk
         android:minSdkVersion="26"
@@ -11,6 +11,12 @@
     <!-- 切换输入法用：普通应用无权改默认输入法，需用 adb 一次性授予：
          adb shell pm grant io.github.dankianhao.inkin android.permission.WRITE_SECURE_SETTINGS -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+
+    <queries>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+    </queries>
 
     <application
         android:label="墨入"
@@ -58,7 +64,7 @@
 
         <activity
             android:name=".PickerActivity"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:theme="@android:style/Theme.Material.Light.NoActionBar"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:noHistory="true"

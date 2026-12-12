@@ -27,18 +27,21 @@ public class PadTileService extends TileService {
         super.onClick();
 
         boolean ours = ImeSwitch.isOurs(this);
-        boolean ok;
+        boolean ok = false;
 
-        if (ours) {
-            String typing = Prefs.typingIme(this);
-            if (typing == null) {
-                Toast.makeText(this, "先在「墨入」设置里选一个打字键盘", Toast.LENGTH_SHORT).show();
-                showPicker();
-                return;
+        if (ImeSwitch.canWrite(this)) {
+            if (ours) {
+                String typing = Prefs.typingIme(this);
+                if (typing == null) {
+                    Toast.makeText(this, "先在「墨入」设置里选一个打字键盘",
+                            Toast.LENGTH_SHORT).show();
+                    showPicker();
+                    return;
+                }
+                ok = ImeSwitch.set(this, typing);
+            } else {
+                ok = ImeSwitch.set(this, ImeSwitch.OUR_ID);
             }
-            ok = ImeSwitch.set(this, typing);
-        } else {
-            ok = ImeSwitch.set(this, ImeSwitch.OUR_ID);
         }
 
         if (!ok) {
@@ -62,6 +65,10 @@ public class PadTileService extends TileService {
             }
         } catch (Throwable t) {
             android.util.Log.e("IMTEST", "tile startActivityAndCollapse failed: " + t);
+            try {
+                startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } catch (Throwable ignored) {
+            }
         }
     }
 
@@ -70,7 +77,7 @@ public class PadTileService extends TileService {
         if (tile == null) return;
         boolean ours = ImeSwitch.isOurs(this);
         tile.setState(ours ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        tile.setLabel(ours ? "墨入" : "键盘");
+        tile.setLabel(ours ? "切换键盘" : "切回墨入");
         tile.setIcon(Icon.createWithResource(this, R.mipmap.ic_pad));
         tile.updateTile();
     }

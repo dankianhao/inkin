@@ -1,6 +1,8 @@
 package io.github.dankianhao.inkin;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.provider.Settings;
 
 /**
@@ -18,12 +20,26 @@ public class ImeSwitch {
 
     public static final String OUR_ID = "io.github.dankianhao.inkin/.InkImeService";
 
-    /** 直接切到指定输入法。返回 false 表示没权限。 */
+    /** 是否拥有直接修改系统默认输入法的权限。 */
+    public static boolean canWrite(Context c) {
+        return c.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    /** 直接切到指定输入法，并确认系统设置真的发生变化。 */
     public static boolean set(Context c, String id) {
+        if (!canWrite(c)) {
+            android.util.Log.e("IMTEST", "ImeSwitch.set: no WRITE_SECURE_SETTINGS");
+            return false;
+        }
         try {
-            Settings.Secure.putString(c.getContentResolver(),
+            boolean written = Settings.Secure.putString(c.getContentResolver(),
                     Settings.Secure.DEFAULT_INPUT_METHOD, id);
-            return true;
+            String actual = current(c);
+            boolean ok = written && id.equals(actual);
+            android.util.Log.e("IMTEST", "ImeSwitch.set target=" + id
+                    + " written=" + written + " actual=" + actual + " ok=" + ok);
+            return ok;
         } catch (Throwable t) {
             android.util.Log.e("IMTEST", "ImeSwitch.set failed: " + t);
             return false;

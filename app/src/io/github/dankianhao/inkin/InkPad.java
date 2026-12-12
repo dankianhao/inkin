@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
@@ -19,7 +20,11 @@ import java.io.File;
 import java.io.FileOutputStream;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * 手写画板。
@@ -32,6 +37,18 @@ import java.util.List;
  * 换算：canvas = (view - offset) / scale
  */
 public class InkPad extends View {
+
+    public static final int TOOL_DRAW = 0;
+    public static final int TOOL_ERASE = 1;
+    public static final int TOOL_SELECT = 2;
+
+    public interface SelectionListener {
+        void onSelectionChanged(int count);
+    }
+
+    public interface EditListener {
+        void onEditChanged();
+    }
 
     public static final int[] COLORS = {0xFF111111, 0xFFD32F2F, 0xFF1565C0, 0xFF2E7D32};
     public static final String[] COLOR_NAMES = {"黑", "红", "蓝", "绿"};
@@ -74,7 +91,19 @@ public class InkPad extends View {
     private final List<List<Stroke>> undoStack = new ArrayList<>();
     private final List<List<Stroke>> redoStack = new ArrayList<>();
     private Stroke current;
-    private boolean eraser = false;
+    private int tool = TOOL_DRAW;
+
+    private final List<float[]> lassoPoints = new ArrayList<>();
+    private final Set<Stroke> selection =
+            Collections.newSetFromMap(new IdentityHashMap<Stroke, Boolean>());
+    private final RectF selectionBounds = new RectF();
+    private SelectionListener selectionListener;
+    private EditListener editListener;
+    private boolean lassoDrawing = false;
+    private boolean movingSelection = false;
+    private float dragStartX, dragStartY;
+    private float dragLastX, dragLastY;
+    private boolean dragChanged = false;
 
     private int colorIndex = 0;
     private int sizeIndex = DEFAULT_SIZE_INDEX;
@@ -152,6 +181,8 @@ public class InkPad extends View {
     private final Paint ink = new Paint();
     private final Paint paper = new Paint();
     private final Paint gridPaint = new Paint();
+    private final Paint selectionPaint = new Paint();
+    private final Paint lassoPaint = new Paint();
     private final GestureDetector gestures;
 
     private float minX, minY, maxX, maxY;
@@ -175,6 +206,15 @@ public class InkPad extends View {
         paper.setColor(Color.WHITE);
         gridPaint.setColor(0xFFE9E9E9);
         gridPaint.setStrokeWidth(1f);
+        selectionPaint.setAntiAlias(true);
+        selectionPaint.setStyle(Paint.Style.STROKE);
+        selectionPaint.setStrokeWidth(5f);
+        selectionPaint.setColor(0x551E696D);
+        lassoPaint.setAntiAlias(true);
+        lassoPaint.setStyle(Paint.Style.STROKE);
+        lassoPaint.setStrokeWidth(2.5f);
+        lassoPaint.setColor(0xFF1E696D);
+        lassoPaint.setPathEffect(new android.graphics.DashPathEffect(new float[]{9, 7}, 0));
         setBackgroundColor(Color.WHITE);
     }
 
@@ -210,13 +250,52 @@ public class InkPad extends View {
         return grid;
     }
 
+    public String toggleGridStateName() {
+        return grid ? "关闭网格" : "开启网格";
+    }
+
     public void setEraser(boolean on) {
-        eraser = on;
+        setTool(on ? TOOL_ERASE : TOOL_DRAW);
+    }
+
+    public void setTool(int next) {
+        if (next != TOOL_DRAW && next != TOOL_ERASE && next != TOOL_SELECT) {
+            next = TOOL_DRAW;
+        }
+        if (tool != next) {
+            cancelSelectionGesture();
+            if (next != TOOL_SELECT) clearSelection();
+            tool = next;
+        }
         invalidate();
     }
 
     public boolean isEraser() {
-        return eraser;
+        return tool == TOOL_ERASE;
+    }
+
+    public int tool() {
+        return tool;
+    }
+
+    public int selectedCount() {
+        return selection.size();
+    }
+
+    public void setSelectionListener(SelectionListener listener) {
+        selectionListener = listener;
+    }
+
+    public void setEditListener(EditListener listener) {
+        editListener = listener;
+    }
+
+    public boolean canUndo() {
+        return !undoStack.isEmpty();
+    }
+
+    public boolean canRedo() {
+        return !redoStack.isEmpty();
     }
 
     // ---------------- 视图变换 ----------------
@@ -260,7 +339,36 @@ public class InkPad extends View {
             ink.setColor(s.color);
             c.drawPath(s.path(), ink);
         }
+        drawSelection(c);
         c.restore();
+    }
+
+    private void drawSelection(Canvas c) {
+        if (!selection.isEmpty()) {
+            selectionPaint.setStrokeWidth(4f / Math.max(scale, 0.01f));
+            for (Stroke s : selection) {
+                c.drawPath(s.path(), selectionPaint);
+            }
+            if (updateSelectionBounds()) {
+                Paint dashed = new Paint(lassoPaint);
+                dashed.setStrokeWidth(2f / Math.max(scale, 0.01f));
+                dashed.setColor(0x991E696D);
+                c.drawRoundRect(selectionBounds,
+                        10f / Math.max(scale, 0.01f),
+                        10f / Math.max(scale, 0.01f), dashed);
+            }
+        }
+        if (lassoDrawing && lassoPoints.size() > 1) {
+            Path path = new Path();
+            float[] first = lassoPoints.get(0);
+            path.moveTo(first[0], first[1]);
+            for (int i = 1; i < lassoPoints.size(); i++) {
+                float[] p = lassoPoints.get(i);
+                path.lineTo(p[0], p[1]);
+            }
+            lassoPaint.setStrokeWidth(2.5f / Math.max(scale, 0.01f));
+            c.drawPath(path, lassoPaint);
+        }
     }
 
     private void drawGrid(Canvas c) {
@@ -289,7 +397,9 @@ public class InkPad extends View {
             rollbackCurrent();
             finishStroke();
             endGesture();
+            cancelSelectionGesture();
             ignoreUntilUp = false;
+            saveNow();
             return true;
         }
 
@@ -316,6 +426,20 @@ public class InkPad extends View {
                 requestUnbufferedDispatch(e);
                 ignoreUntilUp = false;
                 int idx = preferStylusIndex(e, 0);
+                if (tool == TOOL_SELECT) {
+                    activePointerId = e.getPointerId(idx);
+                    activeIsStylus = e.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS;
+                    float cx = toCanvasX(e.getX(idx));
+                    float cy = toCanvasY(e.getY(idx));
+                    updateSelectionBounds();
+                    if (!selection.isEmpty() && selectionBounds.contains(cx, cy)) {
+                        beginSelectionDrag(cx, cy);
+                    } else {
+                        clearSelection();
+                        beginLasso(cx, cy);
+                    }
+                    return true;
+                }
                 startWith(e, idx);
                 return true;
             }
@@ -327,7 +451,11 @@ public class InkPad extends View {
                 if (e.getPointerCount() >= 2) {
                     // 手指数量变了，指针索引会重排——必须重新取基线，
                     // 否则下一帧的 mid/span 会拿错指针，画面会突然跳到别处。
-                    rollbackCurrent();
+                    if (tool == TOOL_SELECT) {
+                        cancelSelectionGesture();
+                    } else {
+                        rollbackCurrent();
+                    }
                     if (gesturing) {
                         gestureNeedsRebase = true;
                     } else {
@@ -343,6 +471,14 @@ public class InkPad extends View {
                     return true;
                 }
                 if (ignoreUntilUp) return true;
+                if (tool == TOOL_SELECT) {
+                    if (lassoDrawing) {
+                        addLassoPoint(e);
+                    } else if (movingSelection) {
+                        updateSelectionDrag(e);
+                    }
+                    return true;
+                }
 
                 int idx = pointerIndexOf(e, activePointerId);
                 if (idx < 0) return true;
@@ -387,10 +523,16 @@ public class InkPad extends View {
                     endGesture();
                     return true;
                 }
+                if (tool == TOOL_SELECT) {
+                    if (lassoDrawing) finishLasso();
+                    if (movingSelection) finishSelectionDrag();
+                    return true;
+                }
                 if (current != null) current.invalidate();
                 finishStroke();
                 ignoreUntilUp = false;
                 saveNow();  // 笔画完成即落盘，避免抬手后立刻杀进程时丢最后一笔
+                notifyEdit();
                 return true;
             }
 
@@ -495,13 +637,240 @@ public class InkPad extends View {
         return (e.getY(0) + e.getY(1)) / 2f;
     }
 
+    // ---------------- 框选 ----------------
+
+    private void beginLasso(float x, float y) {
+        lassoDrawing = true;
+        lassoPoints.clear();
+        lassoPoints.add(new float[]{x, y});
+        invalidate();
+    }
+
+    private void addLassoPoint(MotionEvent e) {
+        int idx = pointerIndexOf(e, activePointerId);
+        if (idx < 0) idx = 0;
+        float x = toCanvasX(e.getX(idx));
+        float y = toCanvasY(e.getY(idx));
+        if (lassoPoints.isEmpty()) {
+            lassoPoints.add(new float[]{x, y});
+            return;
+        }
+        float[] last = lassoPoints.get(lassoPoints.size() - 1);
+        if (Math.hypot(x - last[0], y - last[1])
+                < 2f / Math.max(scale, 0.01f)) return;
+        lassoPoints.add(new float[]{x, y});
+        invalidate();
+    }
+
+    private void finishLasso() {
+        lassoDrawing = false;
+        if (lassoPoints.size() >= 3) {
+            Path lasso = new Path();
+            float[] first = lassoPoints.get(0);
+            lasso.moveTo(first[0], first[1]);
+            for (int i = 1; i < lassoPoints.size(); i++) {
+                float[] p = lassoPoints.get(i);
+                lasso.lineTo(p[0], p[1]);
+            }
+            lasso.close();
+
+            selection.clear();
+            for (Stroke stroke : strokes) {
+                for (float[] p : stroke.pts) {
+                    if (pointInLasso(p[0], p[1])) {
+                        selection.add(stroke);
+                        break;
+                    }
+                }
+            }
+        }
+        lassoPoints.clear();
+        updateSelectionBounds();
+        notifySelection();
+        invalidate();
+    }
+
+    private void beginSelectionDrag(float x, float y) {
+        movingSelection = true;
+        dragChanged = false;
+        dragStartX = dragLastX = x;
+        dragStartY = dragLastY = y;
+    }
+
+    private void updateSelectionDrag(MotionEvent e) {
+        int idx = pointerIndexOf(e, activePointerId);
+        if (idx < 0) idx = 0;
+        float x = toCanvasX(e.getX(idx));
+        float y = toCanvasY(e.getY(idx));
+        if (!dragChanged && Math.hypot(x - dragStartX, y - dragStartY)
+                < 1.5f / Math.max(scale, 0.01f)) return;
+
+        if (!dragChanged) {
+            pushUndo();
+            Map<Stroke, Stroke> copied = new IdentityHashMap<>();
+            Set<Stroke> nextSelection =
+                    Collections.newSetFromMap(new IdentityHashMap<Stroke, Boolean>());
+            for (Stroke stroke : selection) copied.put(stroke, copyStroke(stroke, 0, 0));
+            List<Stroke> moved = new ArrayList<>(strokes.size());
+            for (Stroke stroke : strokes) {
+                Stroke replacement = copied.get(stroke);
+                if (replacement == null) moved.add(stroke);
+                else {
+                    moved.add(replacement);
+                    nextSelection.add(replacement);
+                }
+            }
+            strokes.clear();
+            strokes.addAll(moved);
+            selection.clear();
+            selection.addAll(nextSelection);
+            dragChanged = true;
+        }
+
+        float dx = x - dragLastX;
+        float dy = y - dragLastY;
+        if (dx == 0 && dy == 0) return;
+        for (Stroke stroke : selection) {
+            for (float[] p : stroke.pts) {
+                p[0] += dx;
+                p[1] += dy;
+            }
+            stroke.invalidate();
+        }
+        dragLastX = x;
+        dragLastY = y;
+        updateSelectionBounds();
+        invalidate();
+    }
+
+    private void finishSelectionDrag() {
+        movingSelection = false;
+        if (dragChanged) {
+            saveNow();
+            notifyEdit();
+        }
+        dragChanged = false;
+    }
+
+    private void cancelSelectionGesture() {
+        lassoDrawing = false;
+        lassoPoints.clear();
+        if (movingSelection && dragChanged) {
+            saveNow();
+            notifyEdit();
+        }
+        movingSelection = false;
+        dragChanged = false;
+    }
+
+    public void clearSelection() {
+        if (selection.isEmpty()) return;
+        selection.clear();
+        selectionBounds.setEmpty();
+        notifySelection();
+        invalidate();
+    }
+
+    public void deleteSelection() {
+        if (selection.isEmpty()) return;
+        pushUndo();
+        strokes.removeAll(selection);
+        selection.clear();
+        selectionBounds.setEmpty();
+        notifySelection();
+        invalidate();
+        saveNow();
+        notifyEdit();
+    }
+
+    public void duplicateSelection() {
+        if (selection.isEmpty()) return;
+        pushUndo();
+        float offset = 18f * getResources().getDisplayMetrics().density
+                / Math.max(scale, 0.01f);
+        Set<Stroke> copies =
+                Collections.newSetFromMap(new IdentityHashMap<Stroke, Boolean>());
+        for (Stroke stroke : new ArrayList<>(selection)) {
+            Stroke copy = copyStroke(stroke, offset, offset);
+            strokes.add(copy);
+            copies.add(copy);
+        }
+        selection.clear();
+        selection.addAll(copies);
+        updateSelectionBounds();
+        notifySelection();
+        invalidate();
+        saveNow();
+        notifyEdit();
+    }
+
+    private Stroke copyStroke(Stroke source, float dx, float dy) {
+        Stroke copy = new Stroke();
+        copy.color = source.color;
+        copy.size = source.size;
+        copy.hasPressure = source.hasPressure;
+        for (float[] p : source.pts) {
+            copy.pts.add(new float[]{p[0] + dx, p[1] + dy, p[2]});
+        }
+        return copy;
+    }
+
+    private boolean pointInLasso(float x, float y) {
+        boolean inside = false;
+        for (int i = 0, j = lassoPoints.size() - 1;
+             i < lassoPoints.size(); j = i++) {
+            float xi = lassoPoints.get(i)[0], yi = lassoPoints.get(i)[1];
+            float xj = lassoPoints.get(j)[0], yj = lassoPoints.get(j)[1];
+            boolean crosses = ((yi > y) != (yj > y))
+                    && (x < (xj - xi) * (y - yi) / (yj - yi + 1e-6f) + xi);
+            if (crosses) inside = !inside;
+        }
+        return inside;
+    }
+
+    private boolean updateSelectionBounds() {
+        if (selection.isEmpty()) {
+            selectionBounds.setEmpty();
+            return false;
+        }
+        boolean first = true;
+        float maxStrokeSize = 0;
+        for (Stroke stroke : selection) {
+            maxStrokeSize = Math.max(maxStrokeSize, (float) stroke.size);
+            for (float[] p : stroke.pts) {
+                if (first) {
+                    selectionBounds.set(p[0], p[1], p[0], p[1]);
+                    first = false;
+                } else {
+                    selectionBounds.left = Math.min(selectionBounds.left, p[0]);
+                    selectionBounds.top = Math.min(selectionBounds.top, p[1]);
+                    selectionBounds.right = Math.max(selectionBounds.right, p[0]);
+                    selectionBounds.bottom = Math.max(selectionBounds.bottom, p[1]);
+                }
+            }
+        }
+        if (!first) {
+            float pad = 10f / Math.max(scale, 0.01f) + maxStrokeSize * 0.55f;
+            selectionBounds.inset(-pad, -pad);
+        }
+        return !selectionBounds.isEmpty();
+    }
+
+    private void notifySelection() {
+        if (selectionListener != null) selectionListener.onSelectionChanged(selection.size());
+    }
+
+    private void notifyEdit() {
+        if (editListener != null) editListener.onEditChanged();
+    }
+
     // ---------------- 画线 ----------------
 
     private void startWith(MotionEvent e, int idx) {
         activePointerId = e.getPointerId(idx);
         activeIsStylus = e.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS;
 
-        if (eraser) {
+        if (tool == TOOL_ERASE) {
             activeIsEraserStroke = true;
             pushUndo();
             eraseAt(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)));
@@ -683,6 +1052,7 @@ public class InkPad extends View {
         rollbackCurrent();
         finishStroke();
         endGesture();
+        cancelSelectionGesture();
         saveNow();
         super.onDetachedFromWindow();
     }
@@ -721,6 +1091,7 @@ public class InkPad extends View {
 
     public void undo() {
         if (undoStack.isEmpty()) return;
+        clearSelection();
         redoStack.add(new ArrayList<>(strokes));
         if (redoStack.size() > 30) redoStack.remove(0);
         List<Stroke> prev = undoStack.remove(undoStack.size() - 1);
@@ -729,14 +1100,12 @@ public class InkPad extends View {
         current = null;
         invalidate();
         saveNow();
-    }
-
-    public boolean canRedo() {
-        return !redoStack.isEmpty();
+        notifyEdit();
     }
 
     public void redo() {
         if (redoStack.isEmpty()) return;
+        clearSelection();
         undoStack.add(new ArrayList<>(strokes));
         List<Stroke> next = redoStack.remove(redoStack.size() - 1);
         strokes.clear();
@@ -744,15 +1113,18 @@ public class InkPad extends View {
         current = null;
         invalidate();
         saveNow();
+        notifyEdit();
     }
 
     public void clear() {
         if (strokes.isEmpty()) return;
+        clearSelection();
         pushUndo();
         strokes.clear();
         current = null;
         invalidate();
         saveNow();
+        notifyEdit();
     }
 
     private void recomputeBounds() {
