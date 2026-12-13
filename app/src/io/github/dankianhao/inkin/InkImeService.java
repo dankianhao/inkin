@@ -37,6 +37,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -67,6 +68,7 @@ public class InkImeService extends InputMethodService {
     private HorizontalScrollView moreScroll;
     private FrameLayout optionHost;
     private ValueAnimator optionAnimator;
+    private ValueAnimator modeAnimator;
     private TextView handle;
     private final TextView[] resizeHandles = new TextView[4];
     private TextView status;
@@ -87,6 +89,8 @@ public class InkImeService extends InputMethodService {
     private boolean userMoved = false;
     private boolean styleOpen = false;
     private boolean moreOpen = false;
+    private boolean modeChanging = false;
+    private int modeContentTop;
     private int optionMode = 0;
     private int px = -1, py = -1;
     private int panelW = -1, panelH = -1;
@@ -289,6 +293,7 @@ public class InkImeService extends InputMethodService {
         panelW = Prefs.panelW(this);
         panelH = Prefs.panelH(this);
         userMoved = px >= 0 && py >= 0;
+        updateModeButton();
         rebuildStylePanel();
         updateToolButtons();
         updateHistoryButtons();
@@ -467,9 +472,7 @@ public class InkImeService extends InputMethodService {
 
     private void toggleMore() {
         int next = optionMode == OPTION_MORE ? OPTION_NONE : OPTION_MORE;
-        if (next == OPTION_MORE && modeButton != null) {
-            modeButton.setText(floating ? "贴底" : "悬浮");
-        }
+        if (next == OPTION_MORE) updateModeButton();
         setOption(next);
     }
 
@@ -599,15 +602,46 @@ public class InkImeService extends InputMethodService {
     }
 
     private void toggleMode() {
-        floating = !floating;
-        if (!floating) {
-            panelW = -1;
-            panelH = -1;
-            userMoved = false;
+        if (root == null || (modeAnimator != null && modeAnimator.isRunning())) return;
+
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int sw = dm.widthPixels, sh = dm.heightPixels;
+        int dockH = dockHeight(dm);
+
+        Rect start;
+        if (floating) {
+            int currentW = panel.getWidth() > 0 ? panel.getWidth() : panelW;
+            int currentH = panel.getHeight() > 0 ? panel.getHeight() : panelH;
+            if (currentW <= 0 || currentH <= 0) {
+                start = floatingBounds(sw, sh);
+            } else {
+                start = new Rect(Math.round(panel.getX()), Math.round(panel.getY()),
+                        Math.round(panel.getX()) + currentW,
+                        Math.round(panel.getY()) + currentH);
+            }
+        } else {
+            start = new Rect(0, sh - dockH, sw, sh);
         }
-        applyLayout();
-        saveGeometry();
-        toast(floating ? "已切到悬浮" : "已切回贴底");
+
+        int startContentTop = floating ? sh - 1 : sh - dockH;
+        floating = !floating;
+        Rect end = floating
+                ? floatingBounds(sw, sh)
+                : new Rect(0, sh - dockH, sw, sh);
+        int endContentTop = floating ? sh - 1 : sh - dockH;
+        modeChanging = true;
+        modeContentTop = startContentTop;
+        updateModeButton();
+
+        // 动画期间让输入法窗口铺满屏幕，结束帧再吸附到目标窗口高度。
+        root.setMinimumWidth(sw);
+        root.setMinimumHeight(sh);
+        setPanelFrame(start);
+        for (TextView resizeHandle : resizeHandles) {
+            resizeHandle.setVisibility(View.GONE);
+        }
+        root.requestLayout();
+        ui.post(() -> animateModeChange(start, end, startContentTop, endContentTop));
     }
 
     private void applyLayout() {
@@ -617,22 +651,9 @@ public class InkImeService extends InputMethodService {
         int sw = dm.widthPixels, sh = dm.heightPixels;
 
         if (floating) {
-            int w = panelW > 0 ? panelW
-                    : Math.min(sw - InkUi.dp(this, 24), InkUi.dp(this, PANEL_W_MAX_DP));
-            int h = panelH > 0 ? panelH
-                    : Math.min((int) (sh * 0.44f), InkUi.dp(this, PANEL_H_MAX_DP));
-            w = Math.max(InkUi.dp(this, PANEL_W_MIN_DP),
-                    Math.min(w, sw - InkUi.dp(this, 8)));
-            h = Math.max(InkUi.dp(this, PANEL_H_MIN_DP),
-                    Math.min(h, (int) (sh * 0.72f)));
-            if (!userMoved) {
-                px = (sw - w) / 2;
-                py = (int) (sh * 0.34f);
-            }
-            px = Math.max(0, Math.min(px, sw - w));
-            py = Math.max(0, Math.min(py, sh - h));
-            panelW = w;
-            panelH = h;
+            Rect bounds = floatingBounds(sw, sh);
+            int w = bounds.width();
+            int h = bounds.height();
             panel.getLayoutParams().width = w;
             panel.getLayoutParams().height = h;
             panel.setX(px);
@@ -658,7 +679,7 @@ public class InkImeService extends InputMethodService {
             root.setMinimumHeight(sh);
             touchRect.set(px, py, px + w, py + h);
         } else {
-            int h = Math.min((int) (sh * 0.46f), InkUi.dp(this, DOCK_H_MAX_DP));
+            int h = dockHeight(dm);
             panel.getLayoutParams().width = sw;
             panel.getLayoutParams().height = h;
             panel.setX(0);
@@ -666,7 +687,9 @@ public class InkImeService extends InputMethodService {
             for (TextView resizeHandle : resizeHandles) {
                 resizeHandle.setVisibility(View.GONE);
             }
-            if (Build.VERSION.SDK_INT >= 29) panel.setSystemGestureExclusionRects(null);
+            if (Build.VERSION.SDK_INT >= 29) {
+                panel.setSystemGestureExclusionRects(Collections.emptyList());
+            }
             handle.setVisibility(View.GONE);
             root.setMinimumWidth(sw);
             root.setMinimumHeight(h);
@@ -675,6 +698,81 @@ public class InkImeService extends InputMethodService {
         panel.requestLayout();
         root.requestLayout();
         updateInputViewShown();
+    }
+
+    private int dockHeight(DisplayMetrics dm) {
+        return Math.min((int) (dm.heightPixels * 0.46f), InkUi.dp(this, DOCK_H_MAX_DP));
+    }
+
+    private Rect floatingBounds(int sw, int sh) {
+        int w = panelW > 0 ? panelW
+                : Math.min(sw - InkUi.dp(this, 24), InkUi.dp(this, PANEL_W_MAX_DP));
+        int h = panelH > 0 ? panelH
+                : Math.min((int) (sh * 0.44f), InkUi.dp(this, PANEL_H_MAX_DP));
+        w = Math.max(InkUi.dp(this, PANEL_W_MIN_DP),
+                Math.min(w, sw - InkUi.dp(this, 8)));
+        h = Math.max(InkUi.dp(this, PANEL_H_MIN_DP),
+                Math.min(h, (int) (sh * 0.72f)));
+        if (!userMoved) {
+            px = (sw - w) / 2;
+            py = (int) (sh * 0.34f);
+        }
+        px = Math.max(0, Math.min(px, sw - w));
+        py = Math.max(0, Math.min(py, sh - h));
+        panelW = w;
+        panelH = h;
+        return new Rect(px, py, px + w, py + h);
+    }
+
+    private void animateModeChange(Rect start, Rect end,
+                                   int startContentTop, int endContentTop) {
+        if (modeAnimator != null) modeAnimator.cancel();
+        modeAnimator = ValueAnimator.ofFloat(0f, 1f);
+        modeAnimator.setDuration(280);
+        modeAnimator.setInterpolator(new DecelerateInterpolator(1.6f));
+        modeAnimator.addUpdateListener(animation -> {
+            float fraction = (float) animation.getAnimatedValue();
+            modeContentTop = lerp(startContentTop, endContentTop, fraction);
+            setPanelFrame(new Rect(
+                    lerp(start.left, end.left, fraction),
+                    lerp(start.top, end.top, fraction),
+                    lerp(start.right, end.right, fraction),
+                    lerp(start.bottom, end.bottom, fraction)));
+            root.requestApplyInsets();
+        });
+        modeAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                modeAnimator = null;
+                modeChanging = false;
+                if (!floating) {
+                    panelW = -1;
+                    panelH = -1;
+                    userMoved = false;
+                }
+                applyLayout();
+                saveGeometry();
+                toast(floating ? "已切到悬浮" : "已切回贴底");
+            }
+        });
+        modeAnimator.start();
+    }
+
+    private void setPanelFrame(Rect frame) {
+        ViewGroup.LayoutParams lp = panel.getLayoutParams();
+        lp.width = Math.max(1, frame.width());
+        lp.height = Math.max(1, frame.height());
+        panel.setLayoutParams(lp);
+        panel.setX(frame.left);
+        panel.setY(frame.top);
+    }
+
+    private static int lerp(int start, int end, float fraction) {
+        return Math.round(start + (end - start) * fraction);
+    }
+
+    private void updateModeButton() {
+        if (modeButton != null) modeButton.setText(floating ? "贴底" : "悬浮");
     }
 
     private void updateGestureExclusions(int width, int height, int size, int inset) {
@@ -691,10 +789,21 @@ public class InkImeService extends InputMethodService {
     @Override
     public void onComputeInsets(Insets outInsets) {
         super.onComputeInsets(outInsets);
+        if (modeChanging) {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            outInsets.contentTopInsets = modeContentTop;
+            outInsets.visibleTopInsets = modeContentTop;
+            updateTouchableRegion(outInsets, dm);
+            return;
+        }
         if (!floating) return;
         DisplayMetrics dm = getResources().getDisplayMetrics();
         outInsets.contentTopInsets = dm.heightPixels - 1;
         outInsets.visibleTopInsets = dm.heightPixels - 1;
+        updateTouchableRegion(outInsets, dm);
+    }
+
+    private void updateTouchableRegion(Insets outInsets, DisplayMetrics dm) {
         if (panel != null && panel.getWidth() > 0 && panel.getHeight() > 0) {
             int[] loc = new int[2];
             panel.getLocationOnScreen(loc);
