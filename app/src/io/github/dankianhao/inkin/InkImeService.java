@@ -13,7 +13,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Build;
 import android.text.InputType;
+import android.transition.ChangeBounds;
+import android.transition.Fade;
+import android.transition.TransitionManager;
+import android.transition.TransitionSet;
 import android.util.DisplayMetrics;
+import android.view.animation.DecelerateInterpolator;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -63,6 +68,7 @@ public class InkImeService extends InputMethodService {
     private InkPad pad;
 
     private Button sendBtn;
+    private Button modeButton;
     private ImageButton drawBtn;
     private ImageButton selectBtn;
     private ImageButton eraserBtn;
@@ -196,33 +202,49 @@ public class InkImeService extends InputMethodService {
                 ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 48)));
 
         morePanel = new LinearLayout(this);
-        morePanel.setOrientation(LinearLayout.HORIZONTAL);
-        morePanel.setGravity(Gravity.CENTER_VERTICAL);
-        morePanel.setPadding(InkUi.dp(this, 4), InkUi.dp(this, 4),
-                InkUi.dp(this, 4), InkUi.dp(this, 4));
+        morePanel.setOrientation(LinearLayout.VERTICAL);
+        morePanel.setPadding(InkUi.dp(this, 8), InkUi.dp(this, 6),
+                InkUi.dp(this, 8), InkUi.dp(this, 6));
         morePanel.setBackground(InkUi.shape(0xFFF4F3EF, 12, this));
-        morePanel.addView(fixedButton("网格", R.drawable.ic_grid, v -> {
+
+        LinearLayout moreRow1 = new LinearLayout(this);
+        moreRow1.setOrientation(LinearLayout.HORIZONTAL);
+        moreRow1.setGravity(Gravity.CENTER_VERTICAL);
+        moreRow1.addView(fixedButton("网格", R.drawable.ic_grid, v -> {
             boolean on = pad.toggleGrid();
             toast(on ? "网格已开" : "网格已关");
-        }));
-        morePanel.addView(fixedButton("打字键盘", R.drawable.ic_keyboard,
-                v -> switchToTypingKeyboard()));
-        morePanel.addView(fixedButton("存档", R.drawable.ic_archive,
-                v -> openSettings()));
-        morePanel.addView(fixedButton("贴底", R.drawable.ic_panel_bottom,
-                v -> toggleMode()));
-        morePanel.addView(fixedButton("清空", R.drawable.ic_trash, v -> {
+        }), moreWeightLp(1, 6));
+        moreRow1.addView(fixedButton("键盘", R.drawable.ic_keyboard,
+                v -> switchToTypingKeyboard()), moreWeightLp(1, 6));
+        moreRow1.addView(fixedButton("存档", R.drawable.ic_archive,
+                v -> openSettings()), moreWeightLp(1, 0));
+
+        LinearLayout moreRow2 = new LinearLayout(this);
+        moreRow2.setOrientation(LinearLayout.HORIZONTAL);
+        moreRow2.setGravity(Gravity.CENTER_VERTICAL);
+        modeButton = fixedButton("贴底", R.drawable.ic_panel_bottom,
+                v -> toggleMode());
+        moreRow2.addView(modeButton, moreWeightLp(1, 6));
+        moreRow2.addView(fixedButton("清空", R.drawable.ic_trash, v -> {
             pad.clear();
             updateHistoryButtons();
-        }));
-        morePanel.addView(fixedButton("收起", R.drawable.ic_chevron_down,
-                v -> requestHideSelf(0)));
+        }), moreWeightLp(1, 6));
+        moreRow2.addView(fixedButton("收起", R.drawable.ic_chevron_down,
+                v -> requestHideSelf(0)), moreWeightLp(1, 0));
+        morePanel.addView(moreRow1, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 42)));
+        LinearLayout.LayoutParams row2Lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 42));
+        row2Lp.topMargin = InkUi.dp(this, 6);
+        morePanel.addView(moreRow2, row2Lp);
         moreScroll = new HorizontalScrollView(this);
         moreScroll.setHorizontalScrollBarEnabled(false);
-        moreScroll.addView(morePanel);
+        moreScroll.setFillViewport(true);
+        moreScroll.addView(morePanel, new HorizontalScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         moreScroll.setVisibility(View.GONE);
         panel.addView(moreScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 48)));
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 100)));
 
         pad = new InkPad(this);
         pad.setSelectionListener(this::onSelectionChanged);
@@ -311,6 +333,7 @@ public class InkImeService extends InputMethodService {
 
     private void selectTool(int tool) {
         if (pad == null) return;
+        animatePanelChange();
         styleOpen = false;
         stylePanel.setVisibility(View.GONE);
         if (styleScroll != null) styleScroll.setVisibility(View.GONE);
@@ -330,6 +353,7 @@ public class InkImeService extends InputMethodService {
 
     private void onSelectionChanged(int count) {
         if (pad == null) return;
+        animatePanelChange();
         if (count > 0 && pad.tool() == InkPad.TOOL_SELECT) {
             selectionText.setText("已选 " + count + " 笔");
             toolBlock.setVisibility(View.GONE);
@@ -372,6 +396,7 @@ public class InkImeService extends InputMethodService {
 
     private void toggleStyle() {
         if (pad == null) return;
+        animatePanelChange();
         styleOpen = !styleOpen;
         moreOpen = false;
         stylePanel.setVisibility(styleOpen ? View.VISIBLE : View.GONE);
@@ -443,6 +468,7 @@ public class InkImeService extends InputMethodService {
     }
 
     private void toggleMore() {
+        animatePanelChange();
         moreOpen = !moreOpen;
         styleOpen = false;
         if (styleScroll != null) styleScroll.setVisibility(View.GONE);
@@ -450,9 +476,8 @@ public class InkImeService extends InputMethodService {
         if (moreScroll != null) {
             moreScroll.setVisibility(moreOpen ? View.VISIBLE : View.GONE);
         }
-        if (moreOpen && morePanel != null) {
-            TextView mode = (TextView) morePanel.getChildAt(3);
-            mode.setText(floating ? "贴底" : "悬浮");
+        if (moreOpen && modeButton != null) {
+            modeButton.setText(floating ? "贴底" : "悬浮");
         }
         updateToolButtons();
     }
@@ -800,7 +825,10 @@ public class InkImeService extends InputMethodService {
         b.setCompoundDrawableTintList(ColorStateList.valueOf(Color.WHITE));
         b.setBackground(InkUi.ripple(InkUi.shape(InkUi.ACCENT, 10, this),
                 0x33000000));
-        b.setOnClickListener(listener);
+        b.setOnClickListener(v -> {
+            pressFeedback(v);
+            listener.onClick(v);
+        });
         return b;
     }
 
@@ -818,7 +846,10 @@ public class InkImeService extends InputMethodService {
         b.setTooltipText(description);
         b.setBackground(InkUi.ripple(InkUi.shape(Color.TRANSPARENT, 10, this),
                 0x22000000));
-        b.setOnClickListener(listener);
+        b.setOnClickListener(v -> {
+            pressFeedback(v);
+            listener.onClick(v);
+        });
         return b;
     }
 
@@ -833,7 +864,10 @@ public class InkImeService extends InputMethodService {
         b.setMinHeight(0);
         b.setPadding(InkUi.dp(this, 2), 0, InkUi.dp(this, 2), 0);
         b.setBackground(InkUi.ripple(InkUi.shape(fill, 10, this), 0x22000000));
-        b.setOnClickListener(listener);
+        b.setOnClickListener(v -> {
+            pressFeedback(v);
+            listener.onClick(v);
+        });
         return b;
     }
 
@@ -844,9 +878,14 @@ public class InkImeService extends InputMethodService {
         b.setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0);
         b.setCompoundDrawableTintList(ColorStateList.valueOf(InkUi.INK));
         b.setCompoundDrawablePadding(InkUi.dp(this, 4));
-        b.setLayoutParams(new LinearLayout.LayoutParams(
-                InkUi.dp(this, 92), InkUi.dp(this, 38)));
         return b;
+    }
+
+    private LinearLayout.LayoutParams moreWeightLp(int weight, int endDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.MATCH_PARENT, weight);
+        lp.setMarginEnd(InkUi.dp(this, endDp));
+        return lp;
     }
 
     private LinearLayout.LayoutParams weightLp(float weight, int endDp) {
@@ -868,5 +907,22 @@ public class InkImeService extends InputMethodService {
 
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
+    }
+
+    private void pressFeedback(View v) {
+        v.animate().cancel();
+        v.setScaleX(0.94f);
+        v.setScaleY(0.94f);
+        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
+    }
+
+    private void animatePanelChange() {
+        if (panel == null) return;
+        TransitionSet set = new TransitionSet();
+        set.setOrdering(TransitionSet.ORDERING_TOGETHER);
+        set.setInterpolator(new DecelerateInterpolator());
+        set.addTransition(new Fade(Fade.IN | Fade.OUT).setDuration(140));
+        set.addTransition(new ChangeBounds().setDuration(190));
+        TransitionManager.beginDelayedTransition(panel, set);
     }
 }
