@@ -90,6 +90,7 @@ public class PickerActivity extends Activity {
         cardLp.gravity = Gravity.CENTER;
         overlay.addView(root, cardLp);
         setContentView(overlay);
+        cardHost.setVisibility(View.INVISIBLE);
     }
 
     @Override
@@ -109,7 +110,7 @@ public class PickerActivity extends Activity {
     }
 
     private void requestPicker() {
-        if (cardHost != null) cardHost.setVisibility(View.VISIBLE);
+        if (cardHost != null) cardHost.setVisibility(View.INVISIBLE);
         actions.setVisibility(android.view.View.GONE);
         message.setText("正在打开系统输入法选择器…");
         pickerShown = false;
@@ -129,6 +130,7 @@ public class PickerActivity extends Activity {
     private void showFallback() {
         if (pickerShown || fallbackShown || isFinishing()) return;
         fallbackShown = true;
+        if (cardHost != null) cardHost.setVisibility(View.VISIBLE);
         message.setText("系统选择器没有打开。可以重试，或先到系统设置中启用键盘。");
         actions.setVisibility(android.view.View.VISIBLE);
     }
