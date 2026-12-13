@@ -1,5 +1,6 @@
 package io.github.dankianhao.inkin;
 
+import android.animation.ValueAnimator;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -51,6 +52,9 @@ public class InkImeService extends InputMethodService {
     private static final int DOCK_H_MAX_DP = 350;
     private static final int CORNER_DP = 44;
     private static final int DRAG_MARGIN_DP = 56;
+    private static final int OPTION_NONE = 0;
+    private static final int OPTION_STYLE = 1;
+    private static final int OPTION_MORE = 2;
 
     private FrameLayout root;
     private LinearLayout panel;
@@ -61,6 +65,8 @@ public class InkImeService extends InputMethodService {
     private HorizontalScrollView styleScroll;
     private LinearLayout morePanel;
     private HorizontalScrollView moreScroll;
+    private FrameLayout optionHost;
+    private ValueAnimator optionAnimator;
     private TextView handle;
     private final TextView[] resizeHandles = new TextView[4];
     private TextView status;
@@ -81,6 +87,7 @@ public class InkImeService extends InputMethodService {
     private boolean userMoved = false;
     private boolean styleOpen = false;
     private boolean moreOpen = false;
+    private int optionMode = 0;
     private int px = -1, py = -1;
     private int panelW = -1, panelH = -1;
     private final Rect touchRect = new Rect();
@@ -187,19 +194,22 @@ public class InkImeService extends InputMethodService {
         panel.addView(selectionRow, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 42)));
 
+        optionHost = new FrameLayout(this);
+        panel.addView(optionHost, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0));
+
         stylePanel = new LinearLayout(this);
         stylePanel.setOrientation(LinearLayout.HORIZONTAL);
         stylePanel.setGravity(Gravity.CENTER_VERTICAL);
         stylePanel.setPadding(InkUi.dp(this, 5), InkUi.dp(this, 4),
                 InkUi.dp(this, 5), InkUi.dp(this, 4));
         stylePanel.setBackground(InkUi.shape(0xFFF4F3EF, 12, this));
-        stylePanel.setVisibility(View.GONE);
         styleScroll = new HorizontalScrollView(this);
         styleScroll.setHorizontalScrollBarEnabled(false);
         styleScroll.addView(stylePanel);
         styleScroll.setVisibility(View.GONE);
-        panel.addView(styleScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 48)));
+        optionHost.addView(styleScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         morePanel = new LinearLayout(this);
         morePanel.setOrientation(LinearLayout.VERTICAL);
@@ -243,8 +253,8 @@ public class InkImeService extends InputMethodService {
         moreScroll.addView(morePanel, new HorizontalScrollView.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         moreScroll.setVisibility(View.GONE);
-        panel.addView(moreScroll, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 100)));
+        optionHost.addView(moreScroll, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         pad = new InkPad(this);
         pad.setSelectionListener(this::onSelectionChanged);
@@ -334,11 +344,7 @@ public class InkImeService extends InputMethodService {
     private void selectTool(int tool) {
         if (pad == null) return;
         animatePanelChange();
-        styleOpen = false;
-        stylePanel.setVisibility(View.GONE);
-        if (styleScroll != null) styleScroll.setVisibility(View.GONE);
-        moreOpen = false;
-        if (moreScroll != null) moreScroll.setVisibility(View.GONE);
+        setOption(OPTION_NONE);
         if (tool == InkPad.TOOL_SELECT) {
             pad.setTool(tool);
         } else {
@@ -355,14 +361,10 @@ public class InkImeService extends InputMethodService {
         if (pad == null) return;
         animatePanelChange();
         if (count > 0 && pad.tool() == InkPad.TOOL_SELECT) {
+            setOption(OPTION_NONE);
             selectionText.setText("已选 " + count + " 笔");
             toolBlock.setVisibility(View.GONE);
             selectionRow.setVisibility(View.VISIBLE);
-            stylePanel.setVisibility(View.GONE);
-            if (styleScroll != null) styleScroll.setVisibility(View.GONE);
-            if (moreScroll != null) moreScroll.setVisibility(View.GONE);
-            styleOpen = false;
-            moreOpen = false;
         } else {
             selectionRow.setVisibility(View.GONE);
             toolBlock.setVisibility(View.VISIBLE);
@@ -396,16 +398,12 @@ public class InkImeService extends InputMethodService {
 
     private void toggleStyle() {
         if (pad == null) return;
-        animatePanelChange();
-        styleOpen = !styleOpen;
-        moreOpen = false;
-        stylePanel.setVisibility(styleOpen ? View.VISIBLE : View.GONE);
-        if (styleScroll != null) {
-            styleScroll.setVisibility(styleOpen ? View.VISIBLE : View.GONE);
+        if (optionMode == OPTION_STYLE) {
+            setOption(OPTION_NONE);
+        } else {
+            rebuildStylePanel();
+            setOption(OPTION_STYLE);
         }
-        if (moreScroll != null) moreScroll.setVisibility(View.GONE);
-        if (styleOpen) rebuildStylePanel();
-        updateToolButtons();
     }
 
     private void rebuildStylePanel() {
@@ -468,18 +466,76 @@ public class InkImeService extends InputMethodService {
     }
 
     private void toggleMore() {
-        animatePanelChange();
-        moreOpen = !moreOpen;
-        styleOpen = false;
-        if (styleScroll != null) styleScroll.setVisibility(View.GONE);
-        if (stylePanel != null) stylePanel.setVisibility(View.GONE);
-        if (moreScroll != null) {
-            moreScroll.setVisibility(moreOpen ? View.VISIBLE : View.GONE);
-        }
-        if (moreOpen && modeButton != null) {
+        int next = optionMode == OPTION_MORE ? OPTION_NONE : OPTION_MORE;
+        if (next == OPTION_MORE && modeButton != null) {
             modeButton.setText(floating ? "贴底" : "悬浮");
         }
+        setOption(next);
+    }
+
+    private View optionView(int mode) {
+        if (mode == OPTION_STYLE) return styleScroll;
+        if (mode == OPTION_MORE) return moreScroll;
+        return null;
+    }
+
+    private int optionHeight(int mode) {
+        if (mode == OPTION_STYLE) return InkUi.dp(this, 48);
+        if (mode == OPTION_MORE) return InkUi.dp(this, 100);
+        return 0;
+    }
+
+    /** 样式与更多共用一个高度容器，切换时交叉淡入并连续改变高度。 */
+    private void setOption(int mode) {
+        if (optionHost == null || optionMode == mode) return;
+        if (optionAnimator != null) optionAnimator.cancel();
+
+        View previous = optionView(optionMode);
+        View incoming = optionView(mode);
+        optionMode = mode;
+        styleOpen = mode == OPTION_STYLE;
+        moreOpen = mode == OPTION_MORE;
         updateToolButtons();
+
+        if (incoming != null) {
+            incoming.setVisibility(View.VISIBLE);
+            incoming.setAlpha(0f);
+        }
+
+        int start = optionHost.getLayoutParams().height;
+        if (start < 0) start = optionHost.getHeight();
+        int end = optionHeight(mode);
+        optionHost.setVisibility(View.VISIBLE);
+
+        optionAnimator = ValueAnimator.ofInt(start, end);
+        optionAnimator.setDuration(190);
+        optionAnimator.setInterpolator(new DecelerateInterpolator());
+        optionAnimator.addUpdateListener(a -> {
+            int height = (int) a.getAnimatedValue();
+            ViewGroup.LayoutParams lp = optionHost.getLayoutParams();
+            lp.height = height;
+            optionHost.setLayoutParams(lp);
+            float fraction = a.getAnimatedFraction();
+            if (incoming != null) incoming.setAlpha(fraction);
+            if (previous != null && previous != incoming) {
+                previous.setAlpha(1f - fraction);
+            }
+        });
+        optionAnimator.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (incoming != null) incoming.setAlpha(1f);
+                if (previous != null && previous != incoming) {
+                    previous.setVisibility(View.GONE);
+                    previous.setAlpha(1f);
+                }
+                if (mode == OPTION_NONE) {
+                    if (styleScroll != null) styleScroll.setVisibility(View.GONE);
+                    if (moreScroll != null) moreScroll.setVisibility(View.GONE);
+                }
+            }
+        });
+        optionAnimator.start();
     }
 
     private void switchToTypingKeyboard() {
