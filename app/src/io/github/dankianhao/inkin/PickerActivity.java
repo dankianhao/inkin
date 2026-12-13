@@ -8,9 +8,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -35,12 +37,24 @@ public class PickerActivity extends Activity {
         super.onCreate(savedInstanceState);
         float d = getResources().getDisplayMetrics().density;
 
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+        getWindow().setDimAmount(0f);
+
+        FrameLayout overlay = new FrameLayout(this);
+        overlay.setBackgroundColor(Color.TRANSPARENT);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setPadding((int) (32 * d), (int) (32 * d),
-                (int) (32 * d), (int) (32 * d));
-        root.setBackgroundColor(Color.rgb(247, 246, 242));
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding((int) (20 * d), (int) (18 * d),
+                (int) (20 * d), (int) (16 * d));
+        android.graphics.drawable.GradientDrawable card =
+                new android.graphics.drawable.GradientDrawable();
+        card.setColor(Color.rgb(250, 249, 245));
+        card.setCornerRadius(18 * d);
+        card.setStroke((int) d, Color.rgb(218, 222, 216));
+        root.setBackground(card);
+        root.setElevation(8 * d);
 
         TextView title = new TextView(this);
         title.setText("选择输入法");
@@ -67,7 +81,13 @@ public class PickerActivity extends Activity {
         root.addView(actions, new LinearLayout.LayoutParams(
                 (int) (280 * d), ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        setContentView(root);
+        FrameLayout.LayoutParams cardLp = new FrameLayout.LayoutParams(
+                (int) Math.min(340 * d,
+                        getResources().getDisplayMetrics().widthPixels - 32 * d),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        cardLp.gravity = Gravity.CENTER;
+        overlay.addView(root, cardLp);
+        setContentView(overlay);
     }
 
     @Override

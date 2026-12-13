@@ -64,7 +64,7 @@
 
         <activity
             android:name=".PickerActivity"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:noHistory="true"

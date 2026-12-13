@@ -473,6 +473,11 @@ public class InkPad extends View {
                 if (ignoreUntilUp) return true;
                 if (tool == TOOL_SELECT) {
                     if (lassoDrawing) {
+                        if (!insideView(e.getX(0), e.getY(0))) {
+                            cancelSelectionGesture();
+                            ignoreUntilUp = true;
+                            return true;
+                        }
                         addLassoPoint(e);
                     } else if (movingSelection) {
                         updateSelectionDrag(e);
@@ -486,9 +491,21 @@ public class InkPad extends View {
                 if (activeIsEraserStroke) {
                     int hs = e.getHistorySize();
                     for (int h = 0; h < hs; h++) {
-                        eraseAt(toCanvasX(e.getHistoricalX(idx, h)), toCanvasY(e.getHistoricalY(idx, h)));
+                        float vx = e.getHistoricalX(idx, h);
+                        float vy = e.getHistoricalY(idx, h);
+                        if (!insideView(vx, vy)) {
+                            finishAtBoundary();
+                            return true;
+                        }
+                        eraseAt(toCanvasX(vx), toCanvasY(vy));
                     }
-                    eraseAt(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)));
+                    float vx = e.getX(idx);
+                    float vy = e.getY(idx);
+                    if (!insideView(vx, vy)) {
+                        finishAtBoundary();
+                        return true;
+                    }
+                    eraseAt(toCanvasX(vx), toCanvasY(vy));
                     invalidate();
                     return true;
                 }
@@ -497,10 +514,21 @@ public class InkPad extends View {
 
                 int hs = e.getHistorySize();
                 for (int h = 0; h < hs; h++) {
-                    addPoint(toCanvasX(e.getHistoricalX(idx, h)), toCanvasY(e.getHistoricalY(idx, h)),
-                            pressureAt(e, idx, h));
+                    float vx = e.getHistoricalX(idx, h);
+                    float vy = e.getHistoricalY(idx, h);
+                    if (!insideView(vx, vy)) {
+                        finishAtBoundary();
+                        return true;
+                    }
+                    addPoint(toCanvasX(vx), toCanvasY(vy), pressureAt(e, idx, h));
                 }
-                addPoint(toCanvasX(e.getX(idx)), toCanvasY(e.getY(idx)), pressureAt(e, idx, -1));
+                float vx = e.getX(idx);
+                float vy = e.getY(idx);
+                if (!insideView(vx, vy)) {
+                    finishAtBoundary();
+                    return true;
+                }
+                addPoint(toCanvasX(vx), toCanvasY(vy), pressureAt(e, idx, -1));
                 invalidate();
                 return true;
             }
@@ -897,6 +925,17 @@ public class InkPad extends View {
         activeIsEraserStroke = false;
     }
 
+    /** 采样点离开可视画板时结束当前笔，后续路径丢弃到抬笔为止。 */
+    private void finishAtBoundary() {
+        android.util.Log.e("IMTEST", "stroke clipped at view boundary");
+        if (current != null) current.invalidate();
+        finishStroke();
+        ignoreUntilUp = true;
+        invalidate();
+        saveNow();
+        notifyEdit();
+    }
+
     private void rollbackCurrent() {
         if (current != null) {
             strokes.remove(current);
@@ -1154,7 +1193,7 @@ public class InkPad extends View {
     public Bitmap render() {
         if (strokes.isEmpty()) return null;
         recomputeBounds();
-        if (maxX <= minX || maxY <= minY) return null;
+        if (maxX < minX || maxY < minY) return null;
 
         float d = getResources().getDisplayMetrics().density;
         float maxSize = 0;

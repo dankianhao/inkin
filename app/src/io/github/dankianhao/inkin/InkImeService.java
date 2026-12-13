@@ -10,10 +10,10 @@ import android.inputmethodservice.InputMethodService;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Build;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
-import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,9 +24,11 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 手写输入法。贴底形态占住系统键盘位置；悬浮形态使用满屏窗口，
@@ -39,7 +41,7 @@ public class InkImeService extends InputMethodService {
     private static final int PANEL_W_MIN_DP = 240;
     private static final int PANEL_H_MIN_DP = 180;
     private static final int DOCK_H_MAX_DP = 350;
-    private static final int CORNER_DP = 30;
+    private static final int CORNER_DP = 44;
     private static final int DRAG_MARGIN_DP = 56;
 
     private FrameLayout root;
@@ -49,8 +51,10 @@ public class InkImeService extends InputMethodService {
     private LinearLayout selectionRow;
     private LinearLayout stylePanel;
     private HorizontalScrollView styleScroll;
+    private LinearLayout morePanel;
+    private HorizontalScrollView moreScroll;
     private TextView handle;
-    private TextView corner;
+    private final TextView[] resizeHandles = new TextView[4];
     private TextView status;
     private TextView selectionText;
     private InkPad pad;
@@ -67,6 +71,7 @@ public class InkImeService extends InputMethodService {
     private boolean floating = false;
     private boolean userMoved = false;
     private boolean styleOpen = false;
+    private boolean moreOpen = false;
     private int px = -1, py = -1;
     private int panelW = -1, panelH = -1;
     private final Rect touchRect = new Rect();
@@ -90,6 +95,7 @@ public class InkImeService extends InputMethodService {
         handle = InkUi.text(this, "━━━━", 11, InkUi.FAINT);
         handle.setGravity(Gravity.CENTER);
         handle.setContentDescription("拖动面板");
+        handle.setElevation(InkUi.dp(this, 10));
         handle.setOnTouchListener(this::onDrag);
         panel.addView(handle, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 22)));
@@ -124,7 +130,7 @@ public class InkImeService extends InputMethodService {
         undoBtn.setContentDescription("撤销");
         redoBtn.setContentDescription("重做");
         styleBtn = toolButton("样式", InkUi.SURFACE, InkUi.INK, v -> toggleStyle());
-        moreBtn = toolButton("•••", InkUi.SURFACE, InkUi.INK, this::showMore);
+        moreBtn = toolButton("•••", InkUi.SURFACE, InkUi.INK, v -> toggleMore());
         styleBtn.setContentDescription("笔迹样式");
         moreBtn.setContentDescription("更多操作");
 
@@ -188,6 +194,31 @@ public class InkImeService extends InputMethodService {
         panel.addView(styleScroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 48)));
 
+        morePanel = new LinearLayout(this);
+        morePanel.setOrientation(LinearLayout.HORIZONTAL);
+        morePanel.setGravity(Gravity.CENTER_VERTICAL);
+        morePanel.setPadding(InkUi.dp(this, 4), InkUi.dp(this, 4),
+                InkUi.dp(this, 4), InkUi.dp(this, 4));
+        morePanel.setBackground(InkUi.shape(0xFFF4F3EF, 12, this));
+        morePanel.addView(fixedButton("网格", v -> {
+            boolean on = pad.toggleGrid();
+            toast(on ? "网格已开" : "网格已关");
+        }));
+        morePanel.addView(fixedButton("打字键盘", v -> switchToTypingKeyboard()));
+        morePanel.addView(fixedButton("存档", v -> openSettings()));
+        morePanel.addView(fixedButton("贴底", v -> toggleMode()));
+        morePanel.addView(fixedButton("清空", v -> {
+            pad.clear();
+            updateHistoryButtons();
+        }));
+        morePanel.addView(fixedButton("收起", v -> requestHideSelf(0)));
+        moreScroll = new HorizontalScrollView(this);
+        moreScroll.setHorizontalScrollBarEnabled(false);
+        moreScroll.addView(morePanel);
+        moreScroll.setVisibility(View.GONE);
+        panel.addView(moreScroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, InkUi.dp(this, 48)));
+
         pad = new InkPad(this);
         pad.setSelectionListener(this::onSelectionChanged);
         pad.setEditListener(() -> ui.post(this::updateHistoryButtons));
@@ -197,13 +228,23 @@ public class InkImeService extends InputMethodService {
         root.addView(panel, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        corner = InkUi.text(this, "◢", 14, InkUi.FAINT);
-        corner.setGravity(Gravity.CENTER);
-        corner.setContentDescription("缩放面板");
-        corner.setOnTouchListener(this::onResize);
-        root.addView(corner, new FrameLayout.LayoutParams(
-                InkUi.dp(this, CORNER_DP), InkUi.dp(this, CORNER_DP)));
-        corner.setVisibility(View.GONE);
+        String[] cornerText = {"◤", "◥", "◣", "◢"};
+        int[] cornerMask = {3, 2, 1, 0}; // LEFT=1, TOP=2
+        for (int i = 0; i < resizeHandles.length; i++) {
+            TextView handle = InkUi.text(this, cornerText[i], 14, InkUi.ACCENT);
+            handle.setGravity(Gravity.CENTER);
+            handle.setContentDescription("缩放面板");
+            handle.setBackground(InkUi.shape(0xCCFFFFFF, 10,
+                    InkUi.LINE, 1, this));
+            handle.setClickable(true);
+            handle.setElevation(InkUi.dp(this, 10));
+            handle.setTag(cornerMask[i]);
+            handle.setOnTouchListener(this::onResize);
+            handle.setVisibility(View.GONE);
+            resizeHandles[i] = handle;
+            root.addView(handle, new FrameLayout.LayoutParams(
+                    InkUi.dp(this, CORNER_DP), InkUi.dp(this, CORNER_DP)));
+        }
 
         floating = Prefs.floating(this);
         px = Prefs.panelX(this);
@@ -268,6 +309,8 @@ public class InkImeService extends InputMethodService {
         styleOpen = false;
         stylePanel.setVisibility(View.GONE);
         if (styleScroll != null) styleScroll.setVisibility(View.GONE);
+        moreOpen = false;
+        if (moreScroll != null) moreScroll.setVisibility(View.GONE);
         if (tool == InkPad.TOOL_SELECT) {
             pad.setTool(tool);
         } else {
@@ -288,7 +331,9 @@ public class InkImeService extends InputMethodService {
             selectionRow.setVisibility(View.VISIBLE);
             stylePanel.setVisibility(View.GONE);
             if (styleScroll != null) styleScroll.setVisibility(View.GONE);
+            if (moreScroll != null) moreScroll.setVisibility(View.GONE);
             styleOpen = false;
+            moreOpen = false;
         } else {
             selectionRow.setVisibility(View.GONE);
             toolBlock.setVisibility(View.VISIBLE);
@@ -319,10 +364,12 @@ public class InkImeService extends InputMethodService {
     private void toggleStyle() {
         if (pad == null) return;
         styleOpen = !styleOpen;
+        moreOpen = false;
         stylePanel.setVisibility(styleOpen ? View.VISIBLE : View.GONE);
         if (styleScroll != null) {
             styleScroll.setVisibility(styleOpen ? View.VISIBLE : View.GONE);
         }
+        if (moreScroll != null) moreScroll.setVisibility(View.GONE);
         if (styleOpen) rebuildStylePanel();
     }
 
@@ -383,44 +430,17 @@ public class InkImeService extends InputMethodService {
         return holder;
     }
 
-    private void showMore(View anchor) {
-        PopupMenu menu = new PopupMenu(this, anchor);
-        menu.getMenu().add(0, 1, 0, pad.toggleGridStateName());
-        menu.getMenu().add(0, 2, 1, "切到打字键盘");
-        menu.getMenu().add(0, 3, 2, "存档与设置");
-        menu.getMenu().add(0, 4, 3, floating ? "改为贴底" : "改为悬浮");
-        menu.getMenu().add(0, 5, 4, "清空画板");
-        menu.getMenu().add(0, 6, 5, "收起键盘");
-        menu.setOnMenuItemClickListener(this::onMoreItem);
-        menu.show();
-    }
-
-    private boolean onMoreItem(MenuItem item) {
-        switch (item.getItemId()) {
-            case 1:
-                boolean on = pad.toggleGrid();
-                toast(on ? "网格已开" : "网格已关");
-                setStatus("");
-                return true;
-            case 2:
-                switchToTypingKeyboard();
-                return true;
-            case 3:
-                openSettings();
-                return true;
-            case 4:
-                toggleMode();
-                return true;
-            case 5:
-                pad.clear();
-                updateHistoryButtons();
-                setStatus("");
-                return true;
-            case 6:
-                requestHideSelf(0);
-                return true;
-            default:
-                return false;
+    private void toggleMore() {
+        moreOpen = !moreOpen;
+        styleOpen = false;
+        if (styleScroll != null) styleScroll.setVisibility(View.GONE);
+        if (stylePanel != null) stylePanel.setVisibility(View.GONE);
+        if (moreScroll != null) {
+            moreScroll.setVisibility(moreOpen ? View.VISIBLE : View.GONE);
+        }
+        if (moreOpen && morePanel != null) {
+            TextView mode = (TextView) morePanel.getChildAt(3);
+            mode.setText(floating ? "贴底" : "悬浮");
         }
     }
 
@@ -431,7 +451,42 @@ public class InkImeService extends InputMethodService {
             openSettings();
             return;
         }
+        boolean enabled = false;
+        for (ImeCatalog.Entry entry : ImeCatalog.load(this)) {
+            if (target.equals(entry.id)) {
+                enabled = entry.enabled && !entry.ours;
+                break;
+            }
+        }
+        if (!enabled) {
+            toast("目标键盘未启用，请在设置中重新选择");
+            openPicker();
+            return;
+        }
+
+        // 墨入仍是当前输入法时，这是无需 ADB 权限的标准直接切换路径。
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                switchInputMethod(target);
+                return;
+            } catch (Throwable t) {
+                android.util.Log.e("IMTEST", "switchInputMethod failed: " + t);
+            }
+        }
         if (ImeSwitch.set(this, target)) return;
+        try {
+            InputMethodManager imm =
+                    (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            android.os.IBinder token = getWindow().getWindow().getAttributes().token;
+            imm.setInputMethod(token, target);
+            return;
+        } catch (Throwable t) {
+            android.util.Log.e("IMTEST", "legacy switch failed: " + t);
+        }
+        openPicker();
+    }
+
+    private void openPicker() {
         try {
             startActivity(new Intent(this, PickerActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -488,9 +543,22 @@ public class InkImeService extends InputMethodService {
             panel.getLayoutParams().height = h;
             panel.setX(px);
             panel.setY(py);
-            corner.setX(px + w - InkUi.dp(this, CORNER_DP));
-            corner.setY(py + h - InkUi.dp(this, CORNER_DP));
-            corner.setVisibility(View.VISIBLE);
+            int size = InkUi.dp(this, CORNER_DP);
+            int inset = InkUi.dp(this, 18);
+            resizeHandles[0].setX(px + inset);
+            resizeHandles[0].setY(py + inset);
+            resizeHandles[1].setX(px + w - size - inset);
+            resizeHandles[1].setY(py + inset);
+            resizeHandles[2].setX(px + inset);
+            resizeHandles[2].setY(py + h - size - inset);
+            resizeHandles[3].setX(px + w - size - inset);
+            resizeHandles[3].setY(py + h - size - inset);
+            for (TextView resizeHandle : resizeHandles) {
+                resizeHandle.setVisibility(View.GONE);
+            }
+            resizeHandles[2].setVisibility(View.VISIBLE);
+            resizeHandles[3].setVisibility(View.VISIBLE);
+            updateGestureExclusions(w, h, size, inset);
             handle.setVisibility(View.VISIBLE);
             root.setMinimumWidth(sw);
             root.setMinimumHeight(sh);
@@ -501,7 +569,10 @@ public class InkImeService extends InputMethodService {
             panel.getLayoutParams().height = h;
             panel.setX(0);
             panel.setY(0);
-            corner.setVisibility(View.GONE);
+            for (TextView resizeHandle : resizeHandles) {
+                resizeHandle.setVisibility(View.GONE);
+            }
+            if (Build.VERSION.SDK_INT >= 29) panel.setSystemGestureExclusionRects(null);
             handle.setVisibility(View.GONE);
             root.setMinimumWidth(sw);
             root.setMinimumHeight(h);
@@ -510,6 +581,17 @@ public class InkImeService extends InputMethodService {
         panel.requestLayout();
         root.requestLayout();
         updateInputViewShown();
+    }
+
+    private void updateGestureExclusions(int width, int height, int size, int inset) {
+        if (Build.VERSION.SDK_INT < 29) return;
+        int slop = InkUi.dp(this, 8);
+        List<Rect> rects = new ArrayList<>();
+        rects.add(new Rect(inset - slop, height - inset - size - slop,
+                inset + size + slop, height - inset + slop));
+        rects.add(new Rect(width - inset - size - slop, height - inset - size - slop,
+                width - inset + slop, height - inset + slop));
+        panel.setSystemGestureExclusionRects(rects);
     }
 
     @Override
@@ -561,15 +643,33 @@ public class InkImeService extends InputMethodService {
     private boolean onResize(View v, MotionEvent e) {
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                android.util.Log.e("IMTEST", "resize down tag=" + v.getTag());
                 downRawX = e.getRawX();
                 downRawY = e.getRawY();
+                startX = px;
+                startY = py;
                 startW = panelW;
                 startH = panelH;
                 return true;
             case MotionEvent.ACTION_MOVE:
                 userMoved = true;
-                panelW = (int) (startW + e.getRawX() - downRawX);
-                panelH = (int) (startH + e.getRawY() - downRawY);
+                DisplayMetrics dm = getResources().getDisplayMetrics();
+                int dx = (int) (e.getRawX() - downRawX);
+                int dy = (int) (e.getRawY() - downRawY);
+                int minW = InkUi.dp(this, PANEL_W_MIN_DP);
+                int minH = InkUi.dp(this, PANEL_H_MIN_DP);
+                int maxW = dm.widthPixels - InkUi.dp(this, 8);
+                int maxH = (int) (dm.heightPixels * 0.72f);
+                int tag = v.getTag() instanceof Integer ? (Integer) v.getTag() : 0;
+                boolean left = (tag & 1) != 0;
+                boolean top = (tag & 2) != 0;
+
+                int newW = left ? startW - dx : startW + dx;
+                int newH = top ? startH - dy : startH + dy;
+                panelW = Math.max(minW, Math.min(maxW, newW));
+                panelH = Math.max(minH, Math.min(maxH, newH));
+                px = left ? startX + startW - panelW : startX;
+                py = top ? startY + startH - panelH : startY;
                 applyLayout();
                 return true;
             case MotionEvent.ACTION_UP:
@@ -683,6 +783,14 @@ public class InkImeService extends InputMethodService {
         b.setPadding(InkUi.dp(this, 2), 0, InkUi.dp(this, 2), 0);
         b.setBackground(InkUi.ripple(InkUi.shape(fill, 10, this), 0x22000000));
         b.setOnClickListener(listener);
+        return b;
+    }
+
+    private Button fixedButton(String text, View.OnClickListener listener) {
+        Button b = toolButton(text, InkUi.SURFACE, InkUi.INK, listener);
+        b.setTextSize(11);
+        b.setLayoutParams(new LinearLayout.LayoutParams(
+                InkUi.dp(this, 76), InkUi.dp(this, 38)));
         return b;
     }
 
