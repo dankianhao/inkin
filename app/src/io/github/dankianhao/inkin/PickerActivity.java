@@ -29,6 +29,7 @@ public class PickerActivity extends Activity {
     private boolean requested = false;
     private boolean pickerShown = false;
     private boolean fallbackShown = false;
+    private View cardHost;
     private TextView message;
     private LinearLayout actions;
 
@@ -44,6 +45,7 @@ public class PickerActivity extends Activity {
         overlay.setBackgroundColor(Color.TRANSPARENT);
 
         LinearLayout root = new LinearLayout(this);
+        cardHost = root;
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setPadding((int) (20 * d), (int) (18 * d),
@@ -102,10 +104,12 @@ public class PickerActivity extends Activity {
             }
         } else if (requested) {
             pickerShown = true;
+            if (cardHost != null) cardHost.setVisibility(View.INVISIBLE);
         }
     }
 
     private void requestPicker() {
+        if (cardHost != null) cardHost.setVisibility(View.VISIBLE);
         actions.setVisibility(android.view.View.GONE);
         message.setText("正在打开系统输入法选择器…");
         pickerShown = false;
