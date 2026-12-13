@@ -825,10 +825,8 @@ public class InkImeService extends InputMethodService {
         b.setCompoundDrawableTintList(ColorStateList.valueOf(Color.WHITE));
         b.setBackground(InkUi.ripple(InkUi.shape(InkUi.ACCENT, 10, this),
                 0x33000000));
-        b.setOnClickListener(v -> {
-            pressFeedback(v);
-            listener.onClick(v);
-        });
+        b.setStateListAnimator(null);
+        b.setOnClickListener(listener);
         return b;
     }
 
@@ -846,10 +844,8 @@ public class InkImeService extends InputMethodService {
         b.setTooltipText(description);
         b.setBackground(InkUi.ripple(InkUi.shape(Color.TRANSPARENT, 10, this),
                 0x22000000));
-        b.setOnClickListener(v -> {
-            pressFeedback(v);
-            listener.onClick(v);
-        });
+        b.setStateListAnimator(null);
+        b.setOnClickListener(listener);
         return b;
     }
 
@@ -864,10 +860,8 @@ public class InkImeService extends InputMethodService {
         b.setMinHeight(0);
         b.setPadding(InkUi.dp(this, 2), 0, InkUi.dp(this, 2), 0);
         b.setBackground(InkUi.ripple(InkUi.shape(fill, 10, this), 0x22000000));
-        b.setOnClickListener(v -> {
-            pressFeedback(v);
-            listener.onClick(v);
-        });
+        b.setStateListAnimator(null);
+        b.setOnClickListener(listener);
         return b;
     }
 
@@ -907,13 +901,6 @@ public class InkImeService extends InputMethodService {
 
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
-    }
-
-    private void pressFeedback(View v) {
-        v.animate().cancel();
-        v.setScaleX(0.94f);
-        v.setScaleY(0.94f);
-        v.animate().scaleX(1f).scaleY(1f).setDuration(110).start();
     }
 
     private void animatePanelChange() {
