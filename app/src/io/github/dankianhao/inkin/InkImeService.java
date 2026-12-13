@@ -1,6 +1,7 @@
 package io.github.dankianhao.inkin;
 
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -23,7 +24,9 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.Space;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -60,13 +63,13 @@ public class InkImeService extends InputMethodService {
     private InkPad pad;
 
     private Button sendBtn;
-    private Button drawBtn;
-    private Button selectBtn;
-    private Button eraserBtn;
-    private Button undoBtn;
-    private Button redoBtn;
-    private Button styleBtn;
-    private Button moreBtn;
+    private ImageButton drawBtn;
+    private ImageButton selectBtn;
+    private ImageButton eraserBtn;
+    private ImageButton undoBtn;
+    private ImageButton redoBtn;
+    private ImageButton styleBtn;
+    private ImageButton moreBtn;
 
     private boolean floating = false;
     private boolean userMoved = false;
@@ -112,29 +115,26 @@ public class InkImeService extends InputMethodService {
         toolRow.setGravity(Gravity.CENTER_VERTICAL);
         toolRow.setPadding(0, InkUi.dp(this, 2), 0, InkUi.dp(this, 4));
 
-        sendBtn = toolButton("发送", InkUi.ACCENT, 0xFFFFFFFF, v -> sendImage());
-        drawBtn = toolButton("写", InkUi.SURFACE, InkUi.INK,
+        sendBtn = primaryButton("贴入", R.drawable.ic_send, v -> sendImage());
+        drawBtn = iconButton(R.drawable.ic_pencil, "书写",
                 v -> selectTool(InkPad.TOOL_DRAW));
-        selectBtn = toolButton("框选", InkUi.SURFACE, InkUi.INK,
+        selectBtn = iconButton(R.drawable.ic_lasso, "框选",
                 v -> selectTool(InkPad.TOOL_SELECT));
-        eraserBtn = toolButton("擦", InkUi.SURFACE, InkUi.INK,
+        eraserBtn = iconButton(R.drawable.ic_eraser, "橡皮",
                 v -> selectTool(InkPad.TOOL_ERASE));
-        undoBtn = toolButton("↶", InkUi.SURFACE, InkUi.INK, v -> {
+        undoBtn = iconButton(R.drawable.ic_undo, "撤销", v -> {
             if (pad != null) pad.undo();
             updateHistoryButtons();
         });
-        redoBtn = toolButton("↷", InkUi.SURFACE, InkUi.INK, v -> {
+        redoBtn = iconButton(R.drawable.ic_redo, "重做", v -> {
             if (pad != null) pad.redo();
             updateHistoryButtons();
         });
-        undoBtn.setContentDescription("撤销");
-        redoBtn.setContentDescription("重做");
-        styleBtn = toolButton("样式", InkUi.SURFACE, InkUi.INK, v -> toggleStyle());
-        moreBtn = toolButton("•••", InkUi.SURFACE, InkUi.INK, v -> toggleMore());
-        styleBtn.setContentDescription("笔迹样式");
-        moreBtn.setContentDescription("更多操作");
+        styleBtn = iconButton(R.drawable.ic_style, "笔迹样式", v -> toggleStyle());
+        moreBtn = iconButton(R.drawable.ic_more, "更多操作", v -> toggleMore());
 
-        toolRow.addView(sendBtn, weightLp(1.45f, 2));
+        toolRow.addView(sendBtn, weightLp(1.25f, 6));
+        toolRow.addView(new Space(this), weightLp(0.2f, 0));
         toolRow.addView(drawBtn, weightLp(1f, 2));
         toolRow.addView(selectBtn, weightLp(1f, 2));
         toolRow.addView(eraserBtn, weightLp(1f, 0));
@@ -142,8 +142,9 @@ public class InkImeService extends InputMethodService {
         LinearLayout editRow = new LinearLayout(this);
         editRow.setOrientation(LinearLayout.HORIZONTAL);
         editRow.setGravity(Gravity.CENTER_VERTICAL);
-        editRow.addView(undoBtn, weightLp(1f, 2));
-        editRow.addView(redoBtn, weightLp(1f, 2));
+        editRow.addView(undoBtn, weightLp(0.9f, 3));
+        editRow.addView(redoBtn, weightLp(0.9f, 3));
+        editRow.addView(new Space(this), weightLp(0.6f, 0));
         editRow.addView(styleBtn, weightLp(1f, 2));
         editRow.addView(moreBtn, weightLp(1f, 0));
 
@@ -200,18 +201,22 @@ public class InkImeService extends InputMethodService {
         morePanel.setPadding(InkUi.dp(this, 4), InkUi.dp(this, 4),
                 InkUi.dp(this, 4), InkUi.dp(this, 4));
         morePanel.setBackground(InkUi.shape(0xFFF4F3EF, 12, this));
-        morePanel.addView(fixedButton("网格", v -> {
+        morePanel.addView(fixedButton("网格", R.drawable.ic_grid, v -> {
             boolean on = pad.toggleGrid();
             toast(on ? "网格已开" : "网格已关");
         }));
-        morePanel.addView(fixedButton("打字键盘", v -> switchToTypingKeyboard()));
-        morePanel.addView(fixedButton("存档", v -> openSettings()));
-        morePanel.addView(fixedButton("贴底", v -> toggleMode()));
-        morePanel.addView(fixedButton("清空", v -> {
+        morePanel.addView(fixedButton("打字键盘", R.drawable.ic_keyboard,
+                v -> switchToTypingKeyboard()));
+        morePanel.addView(fixedButton("存档", R.drawable.ic_archive,
+                v -> openSettings()));
+        morePanel.addView(fixedButton("贴底", R.drawable.ic_panel_bottom,
+                v -> toggleMode()));
+        morePanel.addView(fixedButton("清空", R.drawable.ic_trash, v -> {
             pad.clear();
             updateHistoryButtons();
         }));
-        morePanel.addView(fixedButton("收起", v -> requestHideSelf(0)));
+        morePanel.addView(fixedButton("收起", R.drawable.ic_chevron_down,
+                v -> requestHideSelf(0)));
         moreScroll = new HorizontalScrollView(this);
         moreScroll.setHorizontalScrollBarEnabled(false);
         moreScroll.addView(morePanel);
@@ -345,11 +350,15 @@ public class InkImeService extends InputMethodService {
         paintTool(drawBtn, pad.tool() == InkPad.TOOL_DRAW);
         paintTool(selectBtn, pad.tool() == InkPad.TOOL_SELECT);
         paintTool(eraserBtn, pad.tool() == InkPad.TOOL_ERASE);
-        styleBtn.setText("样式");
+        paintTool(styleBtn, styleOpen);
+        paintTool(moreBtn, moreOpen);
+        styleBtn.setContentDescription("笔迹样式，当前" + pad.colorName()
+                + "，粗细" + pad.sizeName());
     }
 
-    private void paintTool(Button button, boolean selected) {
-        button.setTextColor(selected ? InkUi.ACCENT : InkUi.INK);
+    private void paintTool(ImageButton button, boolean selected) {
+        button.setImageTintList(ColorStateList.valueOf(
+                selected ? InkUi.ACCENT : InkUi.INK));
         button.setBackground(InkUi.ripple(InkUi.shape(
                 selected ? InkUi.ACCENT_SOFT : Color.TRANSPARENT, 10, this),
                 0x22000000));
@@ -357,8 +366,8 @@ public class InkImeService extends InputMethodService {
 
     private void updateHistoryButtons() {
         if (pad == null) return;
-        undoBtn.setAlpha(pad.canUndo() ? 1f : 0.35f);
-        redoBtn.setAlpha(pad.canRedo() ? 1f : 0.35f);
+        undoBtn.setAlpha(pad.canUndo() ? 1f : 0.48f);
+        redoBtn.setAlpha(pad.canRedo() ? 1f : 0.48f);
     }
 
     private void toggleStyle() {
@@ -371,6 +380,7 @@ public class InkImeService extends InputMethodService {
         }
         if (moreScroll != null) moreScroll.setVisibility(View.GONE);
         if (styleOpen) rebuildStylePanel();
+        updateToolButtons();
     }
 
     private void rebuildStylePanel() {
@@ -383,6 +393,7 @@ public class InkImeService extends InputMethodService {
                     pad.colorIndex() == i, v -> {
                         pad.selectColor(index);
                         rebuildStylePanel();
+                        updateToolButtons();
                     });
             stylePanel.addView(dot);
         }
@@ -393,6 +404,7 @@ public class InkImeService extends InputMethodService {
             View dot = sizeDot(8 + i * 4, pad.sizeIndex() == i, v -> {
                 pad.selectSize(index);
                 rebuildStylePanel();
+                updateToolButtons();
             });
             stylePanel.addView(dot);
         }
@@ -442,6 +454,7 @@ public class InkImeService extends InputMethodService {
             TextView mode = (TextView) morePanel.getChildAt(3);
             mode.setText(floating ? "贴底" : "悬浮");
         }
+        updateToolButtons();
     }
 
     private void switchToTypingKeyboard() {
@@ -771,6 +784,44 @@ public class InkImeService extends InputMethodService {
         return pkg;
     }
 
+    private Button primaryButton(String text, int iconRes,
+                                 View.OnClickListener listener) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(12);
+        b.setTextColor(Color.WHITE);
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(InkUi.dp(this, 6), 0, InkUi.dp(this, 8), 0);
+        b.setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0);
+        b.setCompoundDrawablePadding(InkUi.dp(this, 4));
+        b.setCompoundDrawableTintList(ColorStateList.valueOf(Color.WHITE));
+        b.setBackground(InkUi.ripple(InkUi.shape(InkUi.ACCENT, 10, this),
+                0x33000000));
+        b.setOnClickListener(listener);
+        return b;
+    }
+
+    private ImageButton iconButton(int iconRes, String description,
+                                   View.OnClickListener listener) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(iconRes);
+        b.setImageTintList(ColorStateList.valueOf(InkUi.INK));
+        b.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        b.setPadding(InkUi.dp(this, 9), InkUi.dp(this, 9),
+                InkUi.dp(this, 9), InkUi.dp(this, 9));
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(0);
+        b.setContentDescription(description);
+        b.setTooltipText(description);
+        b.setBackground(InkUi.ripple(InkUi.shape(Color.TRANSPARENT, 10, this),
+                0x22000000));
+        b.setOnClickListener(listener);
+        return b;
+    }
+
     private Button toolButton(String text, int fill, int textColor,
                               View.OnClickListener listener) {
         Button b = new Button(this);
@@ -786,11 +837,15 @@ public class InkImeService extends InputMethodService {
         return b;
     }
 
-    private Button fixedButton(String text, View.OnClickListener listener) {
+    private Button fixedButton(String text, int iconRes,
+                               View.OnClickListener listener) {
         Button b = toolButton(text, InkUi.SURFACE, InkUi.INK, listener);
         b.setTextSize(11);
+        b.setCompoundDrawablesWithIntrinsicBounds(iconRes, 0, 0, 0);
+        b.setCompoundDrawableTintList(ColorStateList.valueOf(InkUi.INK));
+        b.setCompoundDrawablePadding(InkUi.dp(this, 4));
         b.setLayoutParams(new LinearLayout.LayoutParams(
-                InkUi.dp(this, 76), InkUi.dp(this, 38)));
+                InkUi.dp(this, 92), InkUi.dp(this, 38)));
         return b;
     }
 

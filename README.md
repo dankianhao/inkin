@@ -48,6 +48,7 @@
 
 **其他**
 - 贴底 / 悬浮两种形态，悬浮可拖动、可缩放
+- 工具栏使用 Lucide 矢量图标；主操作命名为“贴入”，避免与目标 App 的发送键混淆
 - 笔迹使用原子文件持久化，并在输入视图移除时强制落盘
 - 存档：发完自动存进 Obsidian vault，一天一篇 markdown（SAF，不需要存储权限）
 - 键盘切换：工具栏按钮 + 通知栏磁贴 + 桌面快捷方式
@@ -108,6 +109,9 @@ MIT。随便用、改、商用，不用问我。
 ## License
 
 [MIT](LICENSE)
+
+界面图标来自 [Lucide](https://github.com/lucide-icons/lucide)，按 ISC 许可证使用。
+完整声明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 
 
